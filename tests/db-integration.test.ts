@@ -1208,6 +1208,17 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect((await updateSettings(prisma, userId, { nbaUnitSizes: [] }, later)).nbaUnitSizes).toEqual([]);
   });
 
+  it("set over / under picks are saved, personal plays by default, and split like any other pick", async () => {
+    const now = new Date("2030-09-21T12:00:00Z");
+    const base = { player1: "Kosmal D.", player2: "Minda M.", competition: "TT ELITE", timezone: "UTC", playType: "BOT" as const, startsAt: "2030-09-20T06:55:00Z" };
+    const first = await createPastBet(prisma, userId, { ...base, selection: "SET_OVER", pointsLine: 18.5, stake: 0.75, odds: 1.85, result: "WON" }, now);
+    const match = await prisma.match.findUniqueOrThrow({ where: { id: first.matchId }, include: { statistics: true } });
+    expect([match.playType, match.statistics?.selection, match.statistics?.pointsLine]).toEqual(["PERSONAL", "SET_OVER", 18.5]);
+    await createPastBet(prisma, userId, { ...base, selection: "SET_UNDER", pointsLine: 19.5, stake: 0.5, odds: 1.9, result: "LOST" }, now);
+    const rows = await listBetRows(prisma, userId);
+    expect(rows.map((r) => [r.selection, r.profit])).toEqual(expect.arrayContaining([["SET_OVER", 0.64], ["SET_UNDER", -0.5]]));
+  });
+
   it("spread picks are saved and split like any other pick", async () => {
     const now = new Date("2030-09-21T12:00:00Z");
     const base = { player1: "Kosmal D.", player2: "Minda M.", competition: "TT ELITE", timezone: "UTC", playType: "PERSONAL" as const, startsAt: "2030-09-20T06:55:00Z" };

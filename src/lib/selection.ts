@@ -1,5 +1,6 @@
 /** The picks a match can have. Client-safe. */
-export const SELECTIONS = ["OVER", "UNDER", "SWEEP", "POINTS_SPREAD", "SET_SPREAD", "ML"] as const;
+/** SET_OVER / SET_UNDER: over / under the points of one set (e.g. "1st Set Total Points, Over 18.5"). */
+export const SELECTIONS = ["OVER", "UNDER", "SWEEP", "POINTS_SPREAD", "SET_SPREAD", "ML", "SET_OVER", "SET_UNDER"] as const;
 export type Selection = (typeof SELECTIONS)[number];
 
 export function isSelection(v: unknown): v is Selection {
@@ -13,14 +14,16 @@ export const SELECTION_LABEL: Record<Selection, string> = {
   POINTS_SPREAD: "Points spread",
   SET_SPREAD: "Set spread",
   ML: "ML",
+  SET_OVER: "Set over",
+  SET_UNDER: "Set under",
 };
 
-/** Bot plays are Over / Under picks only: a sweep, spread or ML is always your own pick, a personal play. */
+/** Bot plays are match Over / Under picks only: a sweep, spread, ML or set total is your own pick, a personal play. */
 export function canBeBot(s: Selection | null | undefined): boolean {
   return !s || s === "OVER" || s === "UNDER";
 }
 
-export const BOT_IS_OVER_UNDER = "Sweeps, spreads and ML are personal plays - bot plays are Over / Under only";
+export const BOT_IS_OVER_UNDER = "Sweeps, spreads, ML and set totals are personal plays - bot plays are match Over / Under only";
 
 /** The play type a pick can have: "BOT" on a sweep or spread becomes "PERSONAL". */
 export function playTypeFor(s: Selection | null | undefined, playType: "BOT" | "PERSONAL"): "BOT" | "PERSONAL" {

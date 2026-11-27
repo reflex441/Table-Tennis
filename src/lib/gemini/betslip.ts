@@ -47,11 +47,11 @@ export const BET_SLIP_JSON_SCHEMA = {
           marketText: str("The market name shown under the selection, e.g. 'Match Betting', 'Correct Score', 'Total Exact Sets', 'Line -2.5', 'Total', 'Handicap'. Null if not shown."),
           selection: {
             type: ["string", "null"],
-            enum: ["OVER", "UNDER", "SWEEP", "SET_SPREAD", "POINTS_SPREAD", "ML", null],
+            enum: ["OVER", "UNDER", "SET_OVER", "SET_UNDER", "SWEEP", "SET_SPREAD", "POINTS_SPREAD", "ML", null],
             description:
-              "OVER for an Over bet (e.g. 'Over 73.5'), UNDER for an Under bet. SWEEP for a player at -2.5 sets (e.g. 'Dawid Kosmal (-2.5)' with 'Line 2.5': winning 3-0), or a 'Correct Score' of 3-0 (e.g. 'Mateusz Sikon 3-0'), or 'Total Exact Sets' 3 (the match over in 3 sets). SET_SPREAD for any other set handicap (e.g. '(-1.5)', '(+1.5)', '(+2.5)'). POINTS_SPREAD for a points handicap (e.g. '(-4.5)', '(+3.5)'). ML for 'Match Betting' / head to head (a player to win the match, e.g. 'Mateusz Sikon'). Null for other markets (e.g. other correct scores).",
+              "OVER for an Over bet on the match's total points (e.g. 'Over 73.5'), UNDER for an Under bet. SET_OVER / SET_UNDER for Over / Under the total points of one set (e.g. market '1st Set Total Points', 'Over 18.5'). SWEEP for a player at -2.5 sets (e.g. 'Dawid Kosmal (-2.5)' with 'Line 2.5': winning 3-0), or a 'Correct Score' of 3-0 (e.g. 'Mateusz Sikon 3-0'), or 'Total Exact Sets' 3 (the match over in 3 sets). SET_SPREAD for any other set handicap (e.g. '(-1.5)', '(+1.5)', '(+2.5)'). POINTS_SPREAD for a points handicap (e.g. '(-4.5)', '(+3.5)'). ML for 'Match Betting' / head to head (a player to win the match, e.g. 'Mateusz Sikon'). Null for other markets (e.g. other correct scores).",
           },
-          pointsLine: num("The total points line, e.g. 'Over 73.5' -> 73.5. For a spread, the handicap with its sign, e.g. '(-4.5)' -> -4.5. Null for a SWEEP."),
+          pointsLine: num("The total points line, e.g. 'Over 73.5' -> 73.5 (for one set's total, that line: 'Over 18.5' -> 18.5). For a spread, the handicap with its sign, e.g. '(-4.5)' -> -4.5. Null for a SWEEP."),
           odds: num("Decimal odds of the bet, e.g. '@ 1.80' -> 1.8."),
           stake: num("Stake amount in money without the currency sign, e.g. 'Stake $20.00' -> 20."),
           resultText: str("The settlement shown on the slip exactly, e.g. 'Win', 'Won', 'No Return', 'Lost', 'Refund', 'Void'. Null if the bet is still open / pending."),
@@ -69,7 +69,7 @@ export const BET_SLIP_PROMPT = `You are reading a screenshot of bookmaker bet sl
 Return every bet visible in the screenshot, one entry per bet, in order.
 - player1 / player2: the two players of the match ("A vs B").
 - selectionText: the selection exactly as shown (e.g. "Over 73.5", "Dawid Kosmal (-2.5)", "Mateusz Sikon", "Mateusz Sikon 3-0"). marketText: the market name under it ("Match Betting", "Correct Score"...).
-- selection: OVER for "Over 73.5", UNDER for "Under 73.5" (total points markets). SWEEP for a player with a -2.5 set handicap, shown like "Dawid Kosmal (-2.5)" with "Line 2.5" (that player winning 3-0), or a "Correct Score" bet on 3-0 ("Mateusz Sikon 3-0"), or "Total Exact Sets" 3 (the match over in 3 sets). SET_SPREAD for any other set handicap ("(-1.5)", "(+1.5)", "(+2.5)"). POINTS_SPREAD for a points handicap ("(-4.5)", "(+3.5)"). ML for "Match Betting" / head to head: a player to win the match ("Mateusz Sikon"). Null for other markets (other correct scores...).
+- selection: OVER for "Over 73.5", UNDER for "Under 73.5" (the match's total points). SET_OVER / SET_UNDER for Over / Under the points of one set (market like "1st Set Total Points" or "Set 2 - Total Points", selection "Over 18.5"). SWEEP for a player with a -2.5 set handicap, shown like "Dawid Kosmal (-2.5)" with "Line 2.5" (that player winning 3-0), or a "Correct Score" bet on 3-0 ("Mateusz Sikon 3-0"), or "Total Exact Sets" 3 (the match over in 3 sets). SET_SPREAD for any other set handicap ("(-1.5)", "(+1.5)", "(+2.5)"). POINTS_SPREAD for a points handicap ("(-4.5)", "(+3.5)"). ML for "Match Betting" / head to head: a player to win the match ("Mateusz Sikon"). Null for other markets (other correct scores...).
 - pointsLine: the number after Over/Under; for a spread, the handicap with its sign (-4.5); null for a SWEEP or ML. odds: the decimal odds of the bet. stake: the amount staked, without the currency sign.
 - resultText: copy the settlement exactly: "Win"/"Won" (and a return amount) means the bet won; "No Return" means it lost; "Refund"/"Void" means void. Null if the bet hasn't been settled yet.
 - dateText / timeText: copy the date and time shown for the bet verbatim. Don't convert or guess.
@@ -117,8 +117,9 @@ function handicapPick(text: string | null | undefined): { selection: Selection; 
 
 /**
  * From the market: "Correct Score" 3-0 (or 0-3) is the sweep, other correct
- * scores aren't a pick; "Total Exact Sets" 3 is the sweep too; "Match
- * Betting" / head to head is the ML. Undefined
+ * scores aren't a pick; "Total Exact Sets" 3 is the sweep too; one set's
+ * total points ("1st Set Total Points", "Over 18.5") is a set over / under;
+ * "Match Betting" / head to head is the ML. Undefined
  * when the market says nothing (Gemini's pick or the handicap decide).
  */
 function marketPick(market: string | null, selectionText: string | null): Selection | null | undefined {
@@ -133,8 +134,19 @@ function marketPick(market: string | null, selectionText: string | null): Select
     const t = (selectionText ?? "").trim();
     return /^3(\s*sets?)?$/i.test(t) || /^under\s*3\.5\b/i.test(t) ? "SWEEP" : null;
   }
+  // One set's total points ("1st Set Total Points" / "Set 2 - Total Points", "Over 18.5"): a set over / under.
+  const text = `${market ?? ""} ${selectionText ?? ""}`;
+  const oneSet = /\b(set\s*\d|(\d(st|nd|rd|th)?|first|second|third|fourth|fifth)\s*set)\b/i.test(text) || (/\bset\b/i.test(market ?? "") && /\b(total|points)\b/i.test(market ?? ""));
+  const side = (selectionText ?? "").match(/\b(over|under)\b/i);
+  if (oneSet && side) return side[1].toLowerCase() === "over" ? "SET_OVER" : "SET_UNDER";
   if (/match\s*betting|head\s*to\s*head|\bh2h\b|match\s*winner|to\s*win|money\s*line|\bml\b/i.test(market ?? "")) return "ML";
   return undefined;
+}
+
+/** The line of an Over / Under from its text ("Over 18.5" -> 18.5). */
+function overUnderLine(text: string | null): number | null {
+  const m = (text ?? "").match(/\b(?:over|under)\s*(\d+(?:\.\d+)?)/i);
+  return m ? Number(m[1]) : null;
 }
 
 export function normalizeBetSlips(raw: unknown): SlipBet[] {
@@ -149,7 +161,8 @@ export function normalizeBetSlips(raw: unknown): SlipBet[] {
       const raw = typeof b.selection === "string" ? b.selection.toUpperCase() : null;
       // "Mateusz Sikon 3-0" (Correct Score) is the sweep and "Match Betting" the ML; "Dawid Kosmal (-2.5)"
       // is the sweep, "(+1.5)" a set spread, "(-4.5)" a points spread - whatever Gemini picked.
-      const market = marketPick(clean(b.marketText, 60), selectionText);
+      const marketText = clean(b.marketText, 60);
+      const market = marketPick(marketText, selectionText);
       const handicap = market === undefined ? handicapPick(selectionText) : null;
       const sel = market !== undefined ? market : (handicap?.selection ?? raw);
       const resultText = clean(b.resultText, 40);
@@ -157,10 +170,11 @@ export function normalizeBetSlips(raw: unknown): SlipBet[] {
         player1: short(clean(b.player1, 60)),
         player2: short(clean(b.player2, 60)),
         competition: clean(b.competition, 120),
-        selectionText,
+        // A set total keeps which set it's on ("1st Set Total Points Over 18.5"), so two sets' bets aren't one.
+        selectionText: (sel === "SET_OVER" || sel === "SET_UNDER") && marketText && !/\bset\b/i.test(selectionText ?? "") ? clean(`${marketText} ${selectionText ?? ""}`, 80) : selectionText,
         selection: isSelection(sel) ? sel : null,
         // A sweep's "Line 2.5" is sets, not a points line; an ML has none.
-        pointsLine: handicap ? handicap.line : sel === "SWEEP" || sel === "ML" ? null : number(b.pointsLine, -500, 500),
+        pointsLine: handicap ? handicap.line : sel === "SWEEP" || sel === "ML" ? null : (number(b.pointsLine, -500, 500) ?? overUnderLine(selectionText)),
         odds: number(b.odds, 1.0001, 1000),
         stake: number(b.stake, 0.01, 1_000_000),
         result: slipResult(resultText),

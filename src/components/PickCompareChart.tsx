@@ -22,6 +22,8 @@ export const PICK_SERIES: Record<Selection, { color: string; dash?: string }> = 
   POINTS_SPREAD: { color: "#0ea5e9", dash: "8 3 2 3" },
   SET_SPREAD: { color: "#f59e0b", dash: "1 3" },
   ML: { color: "#14b8a6", dash: "10 3" },
+  SET_OVER: { color: "#84cc16", dash: "4 2 1 2" },
+  SET_UNDER: { color: "#f472b6", dash: "3 2" },
 };
 
 interface PickSeries {

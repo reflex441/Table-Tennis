@@ -129,6 +129,8 @@ export function MatchEditor({
             <option value="POINTS_SPREAD">POINTS SPREAD</option>
             <option value="SET_SPREAD">SET SPREAD</option>
             <option value="ML">ML</option>
+            <option value="SET_OVER">SET OVER</option>
+            <option value="SET_UNDER">SET UNDER</option>
           </select>
         </F>
         <F label="Line" error={errors.pointsLine}>

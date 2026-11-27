@@ -18,7 +18,11 @@ export function SelectionBadge({ selection, pointsLine }: { selection: Selection
             ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/30"
             : selection === "ML"
               ? "bg-teal-500/15 text-teal-300 ring-1 ring-teal-400/30"
-              : "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30";
+              : selection === "SET_OVER"
+                ? "bg-lime-500/15 text-lime-300 ring-1 ring-lime-400/30"
+                : selection === "SET_UNDER"
+                  ? "bg-pink-500/15 text-pink-300 ring-1 ring-pink-400/30"
+                  : "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30";
   return <span className={`chip ${style}`}>{pickText(selection, pointsLine)}</span>;
 }
 

@@ -58,6 +58,11 @@ describe("combining bets on the same pick from bet slips", () => {
     // An ML on each player isn't the same bet; two on the same player are.
     expect(sameSlipPick({ selection: "ML", pointsLine: null, text: "Mateusz Sikon" }, { selection: "ML", pointsLine: null, text: "Pawel Slosarczyk" })).toBe(false);
     expect(sameSlipPick({ selection: "ML", pointsLine: null, text: "Mateusz Sikon" }, { selection: "ML", pointsLine: null, text: "Mateusz  Sikon" })).toBe(true);
+    // Set totals: the same set and line only.
+    const set = (text: string, pointsLine: number) => ({ selection: "SET_OVER" as const, pointsLine, text });
+    expect(sameSlipPick(set("1st Set Total Points Over 18.5", 18.5), set("1st Set Total Points Over 18.5", 18.5))).toBe(true);
+    expect(sameSlipPick(set("1st Set Total Points Over 18.5", 18.5), set("2nd Set Total Points Over 18.5", 18.5))).toBe(false);
+    expect(sameSlipPick(set("1st Set Total Points Over 18.5", 18.5), set("1st Set Total Points Over 19.5", 19.5))).toBe(false);
     // "Total Exact Sets 3", "Kacper Petas 3-0" and "Kacper Petas (-2.5)" are all the sweep.
     const sweeps = ["3", "Kacper Petas 3-0", "Kacper Petas (-2.5)"].map((text) => ({ selection: "SWEEP" as const, pointsLine: null, text }));
     expect([sameSlipPick(sweeps[0], sweeps[1]), sameSlipPick(sweeps[1], sweeps[2]), sameSlipPick(sweeps[0], sweeps[2])]).toEqual([true, true, true]);
@@ -102,6 +107,8 @@ describe("bot plays are Over / Under only", () => {
     const { canBeBot, playTypeFor } = await import("@/lib/selection");
     const { slipPlayType } = await import("@/lib/bets/slip-play");
     expect([canBeBot("OVER"), canBeBot("UNDER"), canBeBot(null), canBeBot("SWEEP"), canBeBot("POINTS_SPREAD"), canBeBot("SET_SPREAD"), canBeBot("ML")]).toEqual([true, true, true, false, false, false, false]);
+    // A set total is your own pick too.
+    expect([canBeBot("SET_OVER"), canBeBot("SET_UNDER"), playTypeFor("SET_OVER", "BOT")]).toEqual([false, false, "PERSONAL"]);
     expect(playTypeFor("SWEEP", "BOT")).toBe("PERSONAL");
     expect(playTypeFor("OVER", "BOT")).toBe("BOT");
     expect(playTypeFor("SWEEP", "PERSONAL")).toBe("PERSONAL");

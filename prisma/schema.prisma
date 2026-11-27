@@ -35,6 +35,9 @@ enum Selection {
   SET_SPREAD
   /// Moneyline: a player to win the match ("Match Betting").
   ML
+  /// Over / under the total points of one set ("1st Set Total Points, Over 18.5"); the line is the set's.
+  SET_OVER
+  SET_UNDER
 }
 
 enum AlarmStatus {

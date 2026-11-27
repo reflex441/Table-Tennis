@@ -201,9 +201,9 @@ export function CandidateForm({ candidate: c, validation, timezone, index, merge
       <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
         <Field label="Selection">
           <select
-            className={`input ${c.selection === "OVER" ? "text-over" : c.selection === "UNDER" ? "text-under" : c.selection === "SWEEP" ? "text-violet-300" : c.selection === "POINTS_SPREAD" ? "text-sky-300" : c.selection === "SET_SPREAD" ? "text-amber-300" : c.selection === "ML" ? "text-teal-300" : ""}`}
+            className={`input ${c.selection === "OVER" ? "text-over" : c.selection === "UNDER" ? "text-under" : c.selection === "SWEEP" ? "text-violet-300" : c.selection === "POINTS_SPREAD" ? "text-sky-300" : c.selection === "SET_SPREAD" ? "text-amber-300" : c.selection === "ML" ? "text-teal-300" : c.selection === "SET_OVER" ? "text-lime-300" : c.selection === "SET_UNDER" ? "text-pink-300" : ""}`}
             value={c.selection}
-            // A sweep, spread or ML is always a personal play (bot plays are Over / Under).
+            // A sweep, spread, ML or set total is a personal play (bot plays are match Over / Under).
             onChange={(e) => {
               const selection = e.target.value as Candidate["selection"];
               onChange({ selection, ...(canBeBot(selection || null) ? {} : { playType: "PERSONAL", stakeUnits: restake(c.stakeUnits, c.playType, "PERSONAL") }) });
@@ -216,6 +216,8 @@ export function CandidateForm({ candidate: c, validation, timezone, index, merge
             <option value="POINTS_SPREAD">POINTS SPREAD</option>
             <option value="SET_SPREAD">SET SPREAD</option>
             <option value="ML">ML</option>
+            <option value="SET_OVER">SET OVER</option>
+            <option value="SET_UNDER">SET UNDER</option>
           </select>
         </Field>
         <Field label="Line" error={err.pointsLine}>

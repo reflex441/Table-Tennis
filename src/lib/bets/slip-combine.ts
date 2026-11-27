@@ -43,6 +43,7 @@ interface SlipPick {
 }
 
 const side = (t: string | null | undefined) => (t ?? "").toLowerCase().replace(/[^a-z]/g, "");
+const setText = (t: string) => t.toLowerCase().replace(/[^a-z0-9.]/g, "");
 
 /**
  * Same pick on the same match: Over/Under with any line, and every sweep (a
@@ -53,6 +54,8 @@ const side = (t: string | null | undefined) => (t ?? "").toLowerCase().replace(/
 export function sameSlipPick(a: SlipPick, b: SlipPick): boolean {
   if (!a.selection || a.selection !== b.selection) return false;
   if (a.selection === "OVER" || a.selection === "UNDER" || a.selection === "SWEEP") return true;
+  // A set total: the same set and line ("1st Set Over 18.5" isn't "2nd Set Over 18.5").
+  if (a.selection === "SET_OVER" || a.selection === "SET_UNDER") return a.pointsLine === b.pointsLine && (!a.text || !b.text || setText(a.text) === setText(b.text));
   return a.pointsLine === b.pointsLine && (!a.text || !b.text || side(a.text) === side(b.text));
 }
 

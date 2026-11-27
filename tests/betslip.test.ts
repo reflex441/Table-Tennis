@@ -77,6 +77,28 @@ describe("bet slips", () => {
     ]);
   });
 
+  it("over / under on one set is a set total, with that set's line", () => {
+    const base = { player1: "Kacper Petas", player2: "Grzegorz Adamiak", competition: null, odds: 1.85, stake: 50, resultText: "Win", dateText: "Saturday 31 Oct", timeText: "6:30pm (AEDT)" };
+    const bets = normalizeBetSlips({
+      bets: [
+        { ...base, selectionText: "Over 18.5", marketText: "1st Set Total Points", selection: "OVER", pointsLine: null },
+        { ...base, selectionText: "Set 2 Under 19.5", marketText: null, selection: "UNDER", pointsLine: 19.5 },
+        { ...base, selectionText: "Under 20.5", marketText: "Set 3 - Total Points", selection: "SET_UNDER", pointsLine: 20.5 },
+        // The match's total and a set handicap stay as they were.
+        { ...base, selectionText: "Over 74.5", marketText: "Total Points", selection: "OVER", pointsLine: 74.5 },
+        { ...base, selectionText: "Kacper Petas (-1.5)", marketText: "Set Handicap", selection: null, pointsLine: -1.5 },
+      ],
+    });
+    expect(bets.map((b) => [b.selection, b.pointsLine, b.selectionText])).toEqual([
+      ["SET_OVER", 18.5, "1st Set Total Points Over 18.5"],
+      ["SET_UNDER", 19.5, "Set 2 Under 19.5"],
+      ["SET_UNDER", 20.5, "Set 3 - Total Points Under 20.5"],
+      ["OVER", 74.5, "Over 74.5"],
+      ["SET_SPREAD", -1.5, "Kacper Petas (-1.5)"],
+    ]);
+    expect(pickText("SET_OVER", 18.5)).toBe("SET OVER 18.5");
+  });
+
   it("works out the date in your timezone", () => {
     const now = new Date("2026-10-03T02:00:00Z"); // 12:00 Sat 3 Oct in Sydney
     const tz = "Australia/Sydney";
