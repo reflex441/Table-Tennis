@@ -2,6 +2,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { matchDedupeKey } from "./dedupe";
 import { shortPlayerName } from "./player-names";
 import { tidyCompetition } from "@/lib/leagues";
+import { expandStoredStatShorthand } from "@/lib/nba/service";
 
 /**
  * Rename stored matches with full player names ("Mariusz Koczyba") to the
@@ -56,6 +57,8 @@ export async function shortenStoredPlayerNamesIfDue(prisma: PrismaClient, now = 
     if (renamed || skipped) console.log(`[names] shortened ${renamed} match(es) to "Surname F."; ${skipped} left as they'd duplicate another match`);
     const leagues = await capitalizeStoredCompetitions(prisma);
     if (leagues) console.log(`[names] wrote the league of ${leagues} match(es) in capitals`);
+    const nba = await expandStoredStatShorthand(prisma);
+    if (nba) console.log(`[names] wrote out P / R / A in ${nba} NBA pick(s)`);
   } catch (err) {
     console.error("[names] tidy failed", err);
   }

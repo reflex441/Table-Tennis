@@ -110,3 +110,43 @@ describe("NBA picks", () => {
     expect(defaultGameDay(new Date("2026-10-29T13:30:00Z"), tz).toISOString()).toBe("2026-10-31T01:00:00.000Z");
   });
 });
+
+describe("P / R / A shorthand is written out", () => {
+  it("in a pick, right after the line", async () => {
+    const { expandStatShorthand } = await import("@/lib/nba/stats");
+    const cases: [string, string][] = [
+      ["Scottie Barnes o24.5 P", "Scottie Barnes o24.5 PTS"],
+      ["Scottie Barnes O24.5P (0.5U)", "Scottie Barnes O24.5 PTS (0.5U)"],
+      ["Scottie Barnes o5.5 1Q P", "Scottie Barnes o5.5 1Q PTS"],
+      ["Jalen Brunson u6.5 A", "Jalen Brunson u6.5 AST"],
+      ["Mitchell Robinson o8.5 r", "Mitchell Robinson o8.5 REB"],
+      ["Jokic o45.5 P+R+A", "Jokic o45.5 PRA"],
+      ["Jokic o30.5 P + R", "Jokic o30.5 PR"],
+      ["AJ Green o2.5 A", "AJ Green o2.5 AST"],
+      // Already written out, or not a stat: as it is.
+      ["Scottie Barnes o24.5 PTS", "Scottie Barnes o24.5 PTS"],
+      ["Jokic o45.5 PRA", "Jokic o45.5 PRA"],
+      ["P.J. Washington o14.5 PTS", "P.J. Washington o14.5 PTS"],
+      ["De'Aaron Fox Over 1.5 3PM", "De'Aaron Fox Over 1.5 3PM"],
+      ["Celtics -4.5", "Celtics -4.5"],
+      ["Knicks to record 8+ consecutive wins", "Knicks to record 8+ consecutive wins"],
+    ];
+    expect(cases.map(([pick]) => expandStatShorthand(pick))).toEqual(cases.map(([, out]) => out));
+  });
+
+  it("in the stat, for grading too", async () => {
+    const { expandStatField, statCode } = await import("@/lib/nba/stats");
+    expect([expandStatField("P"), expandStatField("1Q P"), expandStatField("p+r+a"), expandStatField("3PM"), expandStatField(null)]).toEqual(["PTS", "1Q PTS", "PRA", "3PM", null]);
+    expect([statCode("P"), statCode("R"), statCode("A"), statCode("P+A"), statCode("PTS")]).toEqual(["PTS", "REB", "AST", "PA", "PTS"]);
+  });
+
+  it("when reading a screenshot", () => {
+    const [pick] = normalizeNbaPicks({
+      bets: [
+        { sender: "Versailles", postedText: "Yesterday at 8:11 PM", pick: "Scottie Barnes o24.5 P", market: "PLAYER_PROP", game: null, gameTimeText: null, team: null, player: "Scottie Barnes", stat: "P", line: 24.5, side: "OVER", units: 0.5, oddsText: "-115", bookmakerText: "FNT" },
+      ],
+    });
+    expect(pick).toMatchObject({ pick: "Scottie Barnes o24.5 PTS", stat: "PTS", line: 24.5, side: "OVER" });
+    expect(NBA_PICKS_PROMPT).toContain("P after the line means points (PTS)");
+  });
+});

@@ -5,6 +5,7 @@ import { computeProfit, round2, type BetResult } from "@/lib/bets/profit";
 import type { NbaBetInput, NbaBetUpdate } from "@/lib/validation/nba";
 import { nbaDedupeKey, type NbaMarket } from "./parse";
 import { canonicalBookmaker } from "./aliases";
+import { expandStatField, expandStatShorthand } from "./stats";
 
 /** An NBA bet as sent to the browser. */
 export interface NbaBetDTO {
@@ -69,7 +70,9 @@ const duplicate = (existingId?: string) => new ServiceError("You already have th
 
 export async function createNbaBet(prisma: PrismaClient, userId: string, input: NbaBetInput, now = new Date()): Promise<NbaBetDTO> {
   const placedAt = new Date(input.placedAt);
-  const dedupeKey = nbaDedupeKey(input.tipster, input.pick, placedAt);
+  // "o24.5 P" -> "o24.5 PTS" (P / R / A shorthand written out).
+  const pick = expandStatShorthand(input.pick);
+  const dedupeKey = nbaDedupeKey(input.tipster, pick, placedAt);
   const existing = await prisma.nbaBet.findUnique({ where: { userId_dedupeKey: { userId, dedupeKey } }, select: { id: true } });
   if (existing) throw duplicate(existing.id);
   const result = input.result as BetResult;
@@ -78,12 +81,12 @@ export async function createNbaBet(prisma: PrismaClient, userId: string, input: 
     data: {
       userId,
       tipster: input.tipster,
-      pick: input.pick,
+      pick,
       market: input.market,
       game: input.game,
       team: input.team,
       player: input.player,
-      stat: input.stat,
+      stat: expandStatField(input.stat),
       line: input.line,
       side: input.side,
       stake,
@@ -106,7 +109,7 @@ export async function updateNbaBet(prisma: PrismaClient, userId: string, id: str
   const bet = await prisma.nbaBet.findFirst({ where: { id, userId } });
   if (!bet) throw new ServiceError("Bet not found.", 404, "not_found");
   const tipster = input.tipster ?? bet.tipster;
-  const pick = input.pick ?? bet.pick;
+  const pick = input.pick !== undefined ? expandStatShorthand(input.pick) : bet.pick;
   const placedAt = input.placedAt ? new Date(input.placedAt) : bet.placedAt;
   const stake = input.stake !== undefined ? round2(input.stake) : bet.stake;
   const odds = input.odds !== undefined ? input.odds : bet.odds;
@@ -129,7 +132,7 @@ export async function updateNbaBet(prisma: PrismaClient, userId: string, id: str
         ...(input.game !== undefined ? { game: input.game } : {}),
         ...(input.team !== undefined ? { team: input.team } : {}),
         ...(input.player !== undefined ? { player: input.player } : {}),
-        ...(input.stat !== undefined ? { stat: input.stat } : {}),
+        ...(input.stat !== undefined ? { stat: expandStatField(input.stat) } : {}),
         ...(input.line !== undefined ? { line: input.line } : {}),
         ...(input.side !== undefined ? { side: input.side } : {}),
         ...(input.bookmaker !== undefined ? { bookmaker: canonicalBookmaker(input.bookmaker) } : {}),
@@ -153,4 +156,30 @@ export async function updateNbaBet(prisma: PrismaClient, userId: string, id: str
 export async function deleteNbaBet(prisma: PrismaClient, userId: string, id: string): Promise<void> {
   const { count } = await prisma.nbaBet.deleteMany({ where: { id, userId } });
   if (!count) throw new ServiceError("Bet not found.", 404, "not_found");
+}
+
+/**
+ * NBA picks saved with the P / R / A shorthand ("o24.5 P") written out
+ * ("o24.5 PTS"), with their duplicate key. Only rows that still have it are
+ * read, so once they're done this costs next to nothing. A pick that would
+ * then duplicate another one is left as it is. Hourly housekeeping.
+ */
+export async function expandStoredStatShorthand(prisma: PrismaClient): Promise<number> {
+  const rows = await prisma.$queryRaw<{ id: string; tipster: string; pick: string; stat: string | null; placedAt: Date }[]>`
+    SELECT id, tipster, pick, stat, "placedAt" FROM "NbaBet"
+    WHERE pick ~* '[0-9][+]?( ?([1-4]q|[12]h))? ?[pra]( ?[+] ?[pra])*([^a-z.]|$)' OR stat ~* '(^|\s)[pra]( ?[+] ?[pra])*$'
+    LIMIT 500`;
+  let changed = 0;
+  for (const r of rows) {
+    const pick = expandStatShorthand(r.pick);
+    const stat = expandStatField(r.stat);
+    if (pick === r.pick && stat === r.stat) continue;
+    try {
+      await prisma.nbaBet.update({ where: { id: r.id }, data: { pick, stat, dedupeKey: nbaDedupeKey(r.tipster, pick, r.placedAt) } });
+      changed++;
+    } catch (err) {
+      if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002")) throw err;
+    }
+  }
+  return changed;
 }

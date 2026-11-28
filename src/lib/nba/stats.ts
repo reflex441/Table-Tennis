@@ -20,8 +20,43 @@ export const STAT_LABEL: Record<StatCode, string> = {
   SB: "steals+blocks",
 };
 
-/** "3PM", "made threes", "Points + Rebounds + Assists"... -> a stat code. */
+/** Tipsters' one-letter shorthand: P = points, R = rebounds, A = assists ("P+R+A" = PRA). */
+const LETTER_CODE: Record<string, StatCode> = { p: "PTS", r: "REB", a: "AST", pr: "PR", pa: "PA", ra: "RA", pra: "PRA" };
+
+/** "P" -> "PTS", "R" -> "REB", "A" -> "AST", "P+R+A" -> "PRA"; null when it isn't that shorthand. */
+export function shorthandStat(text: string | null | undefined): StatCode | null {
+  const t = (text ?? "").toLowerCase().replace(/\s+/g, "");
+  if (!/^[pra](\+[pra])*$/.test(t)) return null;
+  const letters = new Set(t.replace(/\+/g, ""));
+  return LETTER_CODE[["p", "r", "a"].filter((l) => letters.has(l)).join("")] ?? null;
+}
+
+/**
+ * Writes the shorthand out in a pick: "Scottie Barnes o24.5 P" -> "Scottie
+ * Barnes o24.5 PTS", "O8.5 R" -> "O8.5 REB", "o5.5 1Q P" -> "o5.5 1Q PTS",
+ * "o30.5 P+R+A" -> "o30.5 PRA". Only right after a number (so "P.J. Tucker"
+ * and words stay as they are).
+ */
+export function expandStatShorthand(text: string): string {
+  return text.replace(/(\d(?:\.\d+)?\+?(?:\s?(?:[1-4]q|[12]h))?)\s?([pra](?:\s?\+\s?[pra])*)(?![a-z.])/gi, (all, before: string, letters: string) => {
+    const code = shorthandStat(letters);
+    return code ? `${before} ${code}` : all;
+  });
+}
+
+/** The stat field: "P" -> "PTS", "1Q P" -> "1Q PTS"; other stats as they are. */
+export function expandStatField(stat: string | null): string | null {
+  if (!stat) return stat;
+  return stat.replace(/(^|\s)([pra](?:\s?\+\s?[pra])*)$/i, (all, sp: string, letters: string) => {
+    const code = shorthandStat(letters);
+    return code ? `${sp}${code}` : all;
+  });
+}
+
+/** "3PM", "made threes", "Points + Rebounds + Assists", "P"... -> a stat code. */
 export function statCode(text: string | null | undefined): StatCode | null {
+  const short = shorthandStat(text);
+  if (short) return short;
   const t = (text ?? "").toLowerCase().replace(/&/g, "+").replace(/\band\b/g, "+").replace(/\s+/g, "");
   if (!t) return null;
   const has = (...words: string[]) => words.some((w) => t.includes(w));

@@ -1,5 +1,6 @@
 import { ExtractionFormatError } from "./normalize";
 import { isNbaMarket, type NbaMarket } from "@/lib/nba/parse";
+import { expandStatField, expandStatShorthand } from "@/lib/nba/stats";
 
 /**
  * Reading NBA picks from screenshots of tipster messages (e.g. Discord):
@@ -72,7 +73,7 @@ Return every bet in the screenshot, one entry per bet, in order. A message can h
 - postedText: the message's timestamp as shown ("Yesterday at 6:52 PM", "6/13/2026 5:00 AM").
 - pick: the bet in a few words, using the message's heading for context (e.g. under "Teams to record 8+ consecutive wins", "1.5u - knicks" is "Knicks to record 8+ consecutive wins").
 - units: the stake in units ("0.5u" -> 0.5). oddsText: the odds as written (decimal "1.72" or American "+138"). bookmakerText: where it's placed ("All on Sportsbet" -> "Sportsbet" for each; "+138 FD +137 NV" -> "FD").
-- For player props also fill player, stat, line and side ("De'Aaron Fox O1.5 3PM" -> De'Aaron Fox, 3PM, 1.5, OVER). For moneylines and spreads fill team (and line for a spread, e.g. -4.5).
+- For player props also fill player, stat, line and side ("De'Aaron Fox O1.5 3PM" -> De'Aaron Fox, 3PM, 1.5, OVER). P after the line means points (PTS), R rebounds (REB), A assists (AST): "o24.5 P" is Over 24.5 PTS. For moneylines and spreads fill team (and line for a spread, e.g. -4.5).
 - gameTimeText: when the game is played if shown (e.g. "SAT 8:40PM ET" on a slip). Not the message timestamp.
 Use null for anything not shown. Don't invent bets. A bet slip shown under a message is the same bet as the message, not another one.`;
 
@@ -99,13 +100,14 @@ export function normalizeNbaPicks(raw: unknown): ScannedPick[] {
       return {
         sender: clean(b.sender, 60),
         postedText: clean(b.postedText, 60),
-        pick: clean(b.pick, 200) ?? "",
+        // "o24.5 P" -> "o24.5 PTS" (P / R / A shorthand written out).
+        pick: expandStatShorthand(clean(b.pick, 200) ?? ""),
         market: isNbaMarket(b.market) ? b.market : "OTHER",
         game: clean(b.game, 120),
         gameTimeText: clean(b.gameTimeText, 60),
         team: clean(b.team, 60),
         player: clean(b.player, 60),
-        stat: clean(b.stat, 20),
+        stat: expandStatField(clean(b.stat, 20)),
         line: number(b.line, -500, 500),
         side: side === "OVER" || side === "UNDER" ? side : null,
         units: number(b.units, 0.01, 1000),

@@ -34,6 +34,7 @@ import { createNbaBet, deleteNbaBet, listNbaBets, updateNbaBet } from "@/lib/nba
 import { gradePendingNbaBets } from "@/lib/nba/grading-service";
 import { fakeEspn } from "./fixtures/espn";
 import { matchDedupeKey } from "@/lib/matching/dedupe";
+import { nbaDedupeKey } from "@/lib/nba/parse";
 import { autoFillBets } from "@/lib/bets/auto-fill";
 import { deleteIdleMatches } from "@/lib/alarms/idle-matches";
 import { recordUsage, usageLast30Days } from "@/lib/usage/meter";
@@ -1041,6 +1042,25 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     const b = await createNbaBet(prisma, userId, { ...base, pick: "Celtics ML", bookmaker: "pointsbet", placedAt: "2030-09-22T00:00:00Z" }, now);
     expect([a.bookmaker, b.bookmaker]).toEqual(["Pointsbet", "Pointsbet"]);
     expect((await updateNbaBet(prisma, userId, a.id, { bookmaker: "TAB" }, now)).bookmaker).toBe("Tab");
+  });
+
+  it("NBA picks: P / R / A written out when added, edited and in picks already saved", async () => {
+    const now = new Date("2030-09-21T12:00:00Z");
+    const base = { tipster: "A1", market: "PLAYER_PROP" as const, game: null, team: null, player: "Scottie Barnes", line: 24.5, side: "OVER" as const, stake: 0.5, odds: 1.87, bookmaker: "Sportsbet", dateKind: "GAME" as const, result: "PENDING" as const, notes: null };
+    const added = await createNbaBet(prisma, userId, { ...base, pick: "Scottie Barnes o24.5 P", stat: "P", placedAt: "2030-09-22T00:00:00Z" }, now);
+    expect([added.pick, added.stat]).toEqual(["Scottie Barnes o24.5 PTS", "PTS"]);
+    // Added again written out: the same bet.
+    await expect(createNbaBet(prisma, userId, { ...base, pick: "Scottie Barnes o24.5 PTS", stat: "PTS", placedAt: "2030-09-22T00:00:00Z" }, now)).rejects.toMatchObject({ status: 409 });
+    expect((await updateNbaBet(prisma, userId, added.id, { pick: "Scottie Barnes o8.5 R", stat: "R" }, now))).toMatchObject({ pick: "Scottie Barnes o8.5 REB", stat: "REB" });
+    // Saved before this: tidied by the hourly housekeeping (duplicate key too).
+    const old = await prisma.nbaBet.create({
+      data: { userId, tipster: "A1", pick: "Scottie Barnes o5.5 1Q P", market: "PLAYER_PROP", player: "Scottie Barnes", stat: "1Q P", line: 5.5, side: "OVER", stake: 0.5, odds: 1.77, placedAt: new Date("2030-09-23T00:00:00Z"), dateKind: "GAME", result: "PENDING", dedupeKey: "old-key" },
+    });
+    const { expandStoredStatShorthand } = await import("@/lib/nba/service");
+    expect(await expandStoredStatShorthand(prisma)).toBe(1);
+    const tidied = await prisma.nbaBet.findUniqueOrThrow({ where: { id: old.id } });
+    expect([tidied.pick, tidied.stat, tidied.dedupeKey]).toEqual(["Scottie Barnes o5.5 1Q PTS", "1Q PTS", nbaDedupeKey("A1", "Scottie Barnes o5.5 1Q PTS", old.placedAt)]);
+    expect(await expandStoredStatShorthand(prisma)).toBe(0); // nothing left to do
   });
 
   it("NBA bets: added, settled, edited and kept apart from table tennis", async () => {
