@@ -7,6 +7,7 @@ import { shortenStoredPlayerNamesIfDue } from "@/lib/matching/tidy-names";
 import { gradeNbaBetsIfDue } from "@/lib/nba/grading-service";
 import { autoFillBetsIfDue } from "@/lib/bets/auto-fill";
 import { deleteIdleMatchesIfDue } from "@/lib/alarms/idle-matches";
+import { deleteExpiredAuthRowsIfDue } from "@/lib/auth/sessions";
 import { cronHealthy, lastCronRun } from "./heartbeat";
 
 /**
@@ -17,10 +18,12 @@ export async function runDispatchOnce(log?: (msg: string) => void): Promise<Disp
   const report = await dispatchDueAlarms({ store: createPrismaStore(db()), push: createWebPushSender(), log });
   // Started matches with a pick and no bet recorded: the pick becomes the bet (every minute).
   await autoFillBetsIfDue(db());
-  // Housekeeping on the same schedule (hourly): old screenshots, finished matches with no bet, full player names.
+  // Housekeeping on the same schedule (hourly): old screenshots, finished matches with no bet, full player names,
+  // expired sign-ins, reset keys and rate-limit counters.
   await deleteOldScreenshotsIfDue(db());
   await deleteIdleMatchesIfDue(db());
   await shortenStoredPlayerNamesIfDue(db());
+  await deleteExpiredAuthRowsIfDue(db());
   // NBA results from ESPN (every 10 minutes), after the alarms so they're never delayed.
   await gradeNbaBetsIfDue(db());
   return report;

@@ -22,7 +22,11 @@ import { getMatch, listMatches } from "@/lib/alarms/queries";
 import { deleteMatch } from "@/lib/alarms/service";
 import { getLeaderboard } from "@/lib/leaderboard";
 import { deleteOldScreenshots, storageUsage } from "@/lib/storage";
-import { getSessionSecret } from "@/lib/auth/session";
+import { createHmac } from "node:crypto";
+import { SESSION_MAX_AGE_S, getSessionSecret, verifySessionToken } from "@/lib/auth/session";
+import { deleteExpiredAuthRows, endSession, resolveSession, revokeOtherSessions, startSession } from "@/lib/auth/sessions";
+import { createResetKey, resetPasswordWithKey } from "@/lib/auth/password-reset";
+import { rateLimited } from "@/lib/auth/rate-limit";
 import { copyBets, getTailProfile, getTailedAccount } from "@/lib/tailing";
 import { setAvatar, toPublicUser } from "@/lib/auth/accounts";
 import { capitalizeStoredCompetitions, shortenStoredPlayerNames } from "@/lib/matching/tidy-names";
@@ -50,19 +54,25 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
   let other: PrismaClient;
   let userId: string;
 
+  // Sessions are signed with a fixed secret here: one generated and cached by the module would outlive the
+  // AppSecret row that every test truncates (the test of that generated secret removes this one itself).
+  const savedSecret = process.env.SESSION_SECRET;
   beforeAll(() => {
+    process.env.SESSION_SECRET ??= "integration-test-session-secret";
     prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url! }) });
     other = new PrismaClient({ adapter: new PrismaPg({ connectionString: url! }) });
   });
 
   afterAll(async () => {
+    if (savedSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = savedSecret;
     await prisma?.$disconnect();
     await other?.$disconnect();
   });
 
   beforeEach(async () => {
     await prisma.$executeRawUnsafe(
-      `TRUNCATE "BetLeg", "Bet", "NotificationDelivery", "InAppNotification", "Alarm", "MatchStatistics", "MatchSource", "Match", "PushSubscription", "Settings", "Screenshot", "User", "AppSecret", "UsageDay" CASCADE`,
+      `TRUNCATE "BetLeg", "Bet", "NotificationDelivery", "InAppNotification", "Alarm", "MatchStatistics", "MatchSource", "Match", "PushSubscription", "Settings", "Screenshot", "User", "AppSecret", "UsageDay", "RateLimit" CASCADE`,
     );
     userId = (await prisma.user.create({ data: { email: "owner@example.com", name: "Owner" } })).id;
   });
@@ -306,11 +316,13 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     await deleteInvite(prisma, userId, unused.id);
     await expect(reg("d@example.com", unused.code)).rejects.toMatchObject({ code: "invite_invalid" });
 
-    // An account from the old Google sign-in (no password) gets one with a key, keeping its data.
-    const google = await prisma.user.create({ data: { email: "g@example.com", name: "Gee", googleId: "g-1" } });
-    const back = await reg("G@example.com", (await createInvite(prisma, userId)).code);
-    expect(back).toMatchObject({ id: google.id, name: "Gee" });
-    expect((await authenticate(prisma, "g@example.com", "password123"))?.id).toBe(google.id);
+    // An account without a password can't be taken over with an invite key and its
+    // email: the key isn't used up, and the owner makes that account a password reset key instead.
+    const noPassword = await prisma.user.create({ data: { email: "g@example.com", name: "Gee" } });
+    const invite = await createInvite(prisma, userId);
+    await expect(reg("G@example.com", invite.code)).rejects.toMatchObject({ status: 409, code: "email_taken" });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: noPassword.id } })).passwordHash).toBeNull();
+    expect((await listInvites(prisma, userId)).find((k) => k.id === invite.id)?.usedAt).toBeNull();
 
     // Setting / changing a password.
     const nopass = await prisma.user.create({ data: { email: "n@example.com", name: "N" } });
@@ -409,6 +421,83 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect((await getLeaderboard(prisma, { currentUserId: ann, minBets: 3 })).byProfit.map((r) => r.name)).toEqual(["Cat", "Ann"]);
     expect((await getLeaderboard(prisma, { currentUserId: ann, minBets: 1, playType: "PERSONAL" })).byProfit.map((r) => r.name)).toEqual(["Ann"]);
     expect((await getLeaderboard(prisma, { currentUserId: ann })).minBets).toBe(100);
+  });
+
+  it("password reset keys: made by the owner for one account, work once and sign it out everywhere", async () => {
+    const nopass = await prisma.user.create({ data: { email: "g@example.com", name: "Gee" } });
+    const other = await prisma.user.create({ data: { email: "o@example.com", name: "O" } });
+    // Only the owner, never for themselves, and only for an account that exists.
+    await expect(createResetKey(prisma, other.id, nopass.id)).rejects.toMatchObject({ status: 403 });
+    await expect(createResetKey(prisma, userId, userId)).rejects.toMatchObject({ status: 400 });
+    await expect(createResetKey(prisma, userId, "nobody")).rejects.toMatchObject({ status: 404 });
+
+    const first = await createResetKey(prisma, userId, nopass.id);
+    const key = await createResetKey(prisma, userId, nopass.id);
+    expect(key.code).toMatch(/^PR-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    // A newer key replaces the older one.
+    await expect(resetPasswordWithKey(prisma, first.code, "new-password-1")).rejects.toMatchObject({ status: 403, code: "reset_invalid" });
+
+    const before = await startSession(prisma, nopass.id);
+    // Typed loosely still works - once; it keeps the account and its data.
+    const back = await resetPasswordWithKey(prisma, key.code.toLowerCase().replace(/-/g, " "), "new-password-1");
+    expect(back).toMatchObject({ id: nopass.id, name: "Gee" });
+    expect((await authenticate(prisma, "g@example.com", "new-password-1"))?.id).toBe(nopass.id);
+    expect(await resolveSession(prisma, before.token)).toBeNull();
+    await expect(resetPasswordWithKey(prisma, key.code, "new-password-2")).rejects.toMatchObject({ code: "reset_invalid" });
+
+    // Expired keys don't work; two people with the same key at once: only one gets in.
+    const late = await createResetKey(prisma, userId, other.id, new Date(Date.now() - 8 * 86_400_000));
+    await expect(resetPasswordWithKey(prisma, late.code, "whatever-1")).rejects.toMatchObject({ code: "reset_invalid" });
+    const race = await createResetKey(prisma, userId, other.id);
+    const both = await Promise.allSettled([resetPasswordWithKey(prisma, race.code, "racer-one-1"), resetPasswordWithKey(prisma, race.code, "racer-two-2")]);
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  });
+
+  it("sign-ins are stored: signing out ends one, a password change or 'sign out other devices' ends the rest", async () => {
+    const now = new Date();
+    const phone = await startSession(prisma, userId, now);
+    const laptop = await startSession(prisma, userId, now);
+    expect(verifySessionToken(phone.token, await getSessionSecret(prisma))).toEqual({ kind: "session", sessionId: phone.sessionId });
+    expect((await resolveSession(prisma, phone.token))?.user.id).toBe(userId);
+
+    // Signing out on the phone: its cookie stops working, even if it was copied; the laptop stays signed in.
+    await endSession(prisma, phone.token);
+    expect(await resolveSession(prisma, phone.token)).toBeNull();
+    expect(await resolveSession(prisma, laptop.token)).toMatchObject({ sessionId: laptop.sessionId });
+
+    // A cookie from before sessions were stored keeps working until the account's sessions are revoked.
+    const secret = await getSessionSecret(prisma);
+    const payload = `v2.${userId}.${Math.floor(now.getTime() / 1000) + SESSION_MAX_AGE_S}`;
+    const legacy = `${payload}.${createHmac("sha256", secret).update(payload).digest("base64url")}`;
+    expect(await resolveSession(prisma, legacy)).toMatchObject({ user: { id: userId }, sessionId: null });
+
+    const desk = await startSession(prisma, userId, now);
+    expect(await revokeOtherSessions(prisma, userId, desk.sessionId, new Date(now.getTime() + 1000))).toBe(1);
+    expect(await resolveSession(prisma, laptop.token)).toBeNull();
+    expect(await resolveSession(prisma, legacy)).toBeNull();
+    expect(await resolveSession(prisma, desk.token)).toMatchObject({ sessionId: desk.sessionId });
+
+    // Deleted accounts and expired sessions are gone; housekeeping removes expired rows.
+    const old = await startSession(prisma, userId, new Date(now.getTime() - 31 * 86_400_000));
+    await prisma.session.update({ where: { id: old.sessionId }, data: { expiresAt: new Date(now.getTime() - 1000) } });
+    await deleteExpiredAuthRows(prisma, now);
+    expect(await prisma.session.findUnique({ where: { id: old.sessionId } })).toBeNull();
+    expect(await prisma.session.findUnique({ where: { id: desk.sessionId } })).not.toBeNull();
+  });
+
+  it("rate limits are shared by every server instance (counted in the database)", async () => {
+    const t0 = new Date("2026-12-01T10:00:00Z");
+    const at = (s: number) => new Date(t0.getTime() + s * 1000);
+    const results = [];
+    for (let i = 0; i < 6; i++) results.push(await rateLimited(i % 2 ? other : prisma, "login:someone@example.com", 5, 60_000, at(i)));
+    expect(results).toEqual([false, false, false, false, false, true]);
+    // Counted once each even when they arrive at the same moment.
+    const burst = await Promise.all(Array.from({ length: 10 }, () => rateLimited(prisma, "login:burst", 5, 60_000, t0)));
+    expect(burst.filter(Boolean)).toHaveLength(5);
+    // A new window starts once the last one is over; other keys are separate; nothing readable is stored.
+    expect(await rateLimited(prisma, "login:someone@example.com", 5, 60_000, at(61))).toBe(false);
+    expect(await rateLimited(prisma, "login:else@example.com", 5, 60_000, at(1))).toBe(false);
+    expect((await prisma.rateLimit.findMany()).some((r) => r.key.includes("@"))).toBe(false);
   });
 
   it("generates and keeps a session secret when SESSION_SECRET is not set", async () => {

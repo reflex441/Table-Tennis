@@ -1,5 +1,5 @@
 # Local / self-hosted deployment: Postgres + web server + scheduler worker.
-#   cp .env.example .env   (fill in the VAPID keys; optional Google sign-in)
+#   cp .env.example .env   (fill in the VAPID keys)
 #   docker compose up -d --build
 services:
   db:

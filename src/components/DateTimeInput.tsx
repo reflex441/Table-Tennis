@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { DateTime } from "luxon";
 import { parseDayFirstDate } from "@/lib/format";
+import { useSettings } from "./SettingsProvider";
 
 /**
  * Date and time input, Australian style: the date is typed DD/MM/YYYY (the
@@ -29,6 +30,8 @@ export function DateTimeInput({
   /** Latest allowed value (same form as value), for the calendar. */
   max?: string;
 }) {
+  // "Today" is today where you are (Settings → timezone), not where this browser's clock is set.
+  const { timezone } = useSettings().settings;
   const [datePart, timePart] = splitValue(value);
   const [draft, setDraft] = useState(toDisplay(datePart));
   const [seen, setSeen] = useState(value);
@@ -96,7 +99,7 @@ export function DateTimeInput({
             type="time"
             className={`input ${pad} w-[7.5rem] tabular`}
             value={timePart}
-            onChange={(e) => e.target.value && onChange(`${datePart || DateTime.now().toISODate()}T${e.target.value}`)}
+            onChange={(e) => e.target.value && onChange(`${datePart || DateTime.now().setZone(timezone).toISODate()}T${e.target.value}`)}
             aria-label={`${label}: time`}
           />
         )}

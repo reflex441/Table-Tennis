@@ -452,7 +452,7 @@ export function UploadReview() {
                 <button
                   className="btn-ghost shrink-0 px-2 py-1 text-xs"
                   disabled={scanning}
-                  onClick={() => void (item.screenshot ? scanOne(item, true) : uploadOne(item))}
+                  onClick={() => void (item.screenshot ? scanOne(item, true) : uploadAndScan(item))}
                 >
                   <RefreshCw className="h-3.5 w-3.5" /> Retry
                 </button>

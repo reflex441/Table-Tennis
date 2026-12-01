@@ -10,10 +10,11 @@ import { candidateFromExtraction, candidateToPayload, mergeCandidates, validateC
 import type { SettingsDTO } from "@/lib/validation/settings";
 import type { ExtractedMatch } from "@/lib/gemini/types";
 import { detectImageType } from "@/lib/screenshots";
-import { createSessionToken, verifySessionToken } from "@/lib/auth/session";
+import { createHmac } from "node:crypto";
+import { SESSION_MAX_AGE_S, createSessionToken, verifySessionToken } from "@/lib/auth/session";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { registerSchema, safeNext, updateProfileSchema } from "@/lib/validation/auth";
-import { rateLimited } from "@/lib/auth/rate-limit";
+import { rateLimitedInMemory } from "@/lib/auth/rate-limit";
 
 describe("duplicate detection", () => {
   it("normalises names (case, accents, punctuation)", () => {
@@ -260,17 +261,29 @@ describe("uploads and auth helpers", () => {
     expect(detectImageType(Buffer.from("<svg onload=alert(1)>....."))).toBeNull();
   });
 
-  it("signs and verifies session tokens for a user", () => {
+  it("signs and verifies session tokens for a stored session", () => {
     const secret = "test-secret-0123456789";
-    const token = createSessionToken("cmuser123", secret, Date.now());
-    expect(verifySessionToken(token, secret)).toBe("cmuser123");
+    const token = createSessionToken("cmsess123", secret, Date.now());
+    expect(token.startsWith("v3.cmsess123.")).toBe(true);
+    expect(verifySessionToken(token, secret)).toEqual({ kind: "session", sessionId: "cmsess123" });
     expect(verifySessionToken(token.slice(0, -2) + "xx", secret)).toBeNull();
     expect(verifySessionToken(token, "another-secret-0123456789")).toBeNull();
-    // Changing the user id breaks the signature.
-    expect(verifySessionToken(token.replace("cmuser123", "cmuser999"), secret)).toBeNull();
-    expect(verifySessionToken(createSessionToken("cmuser123", secret, Date.now() - 40 * 86_400_000), secret)).toBeNull();
+    // Changing the session id (or the version) breaks the signature.
+    expect(verifySessionToken(token.replace("cmsess123", "cmsess999"), secret)).toBeNull();
+    expect(verifySessionToken(token.replace("v3.", "v2."), secret)).toBeNull();
+    expect(verifySessionToken(createSessionToken("cmsess123", secret, Date.now() - 40 * 86_400_000), secret)).toBeNull();
     expect(verifySessionToken(undefined, secret)).toBeNull();
     expect(verifySessionToken(token, "")).toBeNull();
+  });
+
+  it("still reads cookies from before sessions were stored, with when they were issued", () => {
+    const secret = "test-secret-0123456789";
+    const now = Date.UTC(2026, 11, 1, 10, 0, 0);
+    const expires = Math.floor(now / 1000) + SESSION_MAX_AGE_S;
+    const payload = `v2.cmuser123.${expires}`;
+    const legacy = `${payload}.${createHmac("sha256", secret).update(payload).digest("base64url")}`;
+    expect(verifySessionToken(legacy, secret, now + 1000)).toEqual({ kind: "legacy", userId: "cmuser123", issuedAt: now });
+    expect(verifySessionToken(legacy, secret, now + (SESSION_MAX_AGE_S + 1) * 1000)).toBeNull();
   });
 
   it("hashes passwords with scrypt and checks them", async () => {
@@ -297,11 +310,11 @@ describe("uploads and auth helpers", () => {
     expect(safeNext(null)).toBe("/");
   });
 
-  it("rate-limits repeated attempts", () => {
+  it("rate-limits repeated attempts on one server when the database can't be reached", () => {
     const key = `test-${Math.random()}`;
-    const results = Array.from({ length: 6 }, (_, i) => rateLimited(key, 5, 60_000, 1_000 + i));
+    const results = Array.from({ length: 6 }, (_, i) => rateLimitedInMemory(key, 5, 60_000, 1_000 + i));
     expect(results).toEqual([false, false, false, false, false, true]);
-    expect(rateLimited(key, 5, 60_000, 1_000 + 120_000)).toBe(false); // window passed
+    expect(rateLimitedInMemory(key, 5, 60_000, 1_000 + 120_000)).toBe(false); // window passed
   });
 });
 

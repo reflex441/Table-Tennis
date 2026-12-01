@@ -121,6 +121,12 @@ export function LoginForm({ mode, inviteRequired = true }: { mode: "login" | "si
             <Link href={`/signup${qs}`} className="text-accent hover:underline">
               Create an account
             </Link>
+            <span className="mt-2 block">
+              Forgot your password?{" "}
+              <Link href="/reset" className="text-accent hover:underline">
+                Use a reset key
+              </Link>
+            </span>
           </>
         )}
       </p>

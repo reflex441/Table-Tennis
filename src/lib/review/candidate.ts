@@ -307,7 +307,7 @@ export function candidateToPayload(c: Candidate, timezone: string) {
     playType: c.playType,
     stakeUnits: (() => {
       const v = optNumber(c.stakeUnits, 0, 1000);
-      return v === "invalid" || !v ? 1 : v;
+      return v === "invalid" || !v ? defaultUnits(c.playType) : v;
     })(),
     odds: (() => {
       const v = optNumber(c.odds, 0, 1000);

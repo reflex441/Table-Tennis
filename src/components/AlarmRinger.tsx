@@ -231,6 +231,9 @@ export function AlarmRinger() {
       (await reg?.getNotifications({ tag: `alarm-${match.alarm.id}` }))?.forEach((n) => n.close());
       setRinging((prev) => prev.filter((m) => m.id !== match.id));
       void refresh();
+    } catch (err) {
+      // The alarm keeps ringing until the server has the answer: say why, so it can be tried again.
+      setBetError(`Couldn't save that - ${err instanceof Error ? err.message : String(err)}. Check your connection and try again.`);
     } finally {
       setBusy(false);
     }

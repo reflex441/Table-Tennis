@@ -20,7 +20,7 @@ export interface PublicUser {
 /** Fields needed for PublicUser (never loads the picture bytes). */
 export const publicUserSelect = { id: true, email: true, name: true, passwordHash: true, avatarUpdatedAt: true, onboardedAt: true, nbaOnboardedAt: true } as const;
 
-type PublicUserSource = Pick<User, "id" | "email" | "name" | "passwordHash" | "avatarUpdatedAt" | "onboardedAt" | "nbaOnboardedAt">;
+export type PublicUserSource = Pick<User, "id" | "email" | "name" | "passwordHash" | "avatarUpdatedAt" | "onboardedAt" | "nbaOnboardedAt">;
 
 export function avatarUrl(u: { id: string; avatarUpdatedAt: Date | null }): string | null {
   return u.avatarUpdatedAt ? `/api/users/${u.id}/avatar?v=${u.avatarUpdatedAt.getTime()}` : null;
@@ -74,9 +74,10 @@ async function claimOrphanData(prisma: PrismaClient, userId: string): Promise<vo
 /**
  * Create an account with email + password. Needs an unused invite key (except
  * the very first account); the key is used up in the same step, so it can't
- * be used twice and isn't lost if this fails. An account from the old Google
- * sign-in (same email, no password yet) gets this password instead, keeping
- * everything in it.
+ * be used twice and isn't lost if this fails. An email that already has an
+ * account is refused - even one without a password: those get a password
+ * reset key from the owner instead, so an invite key can't be used to take
+ * over someone else's account.
  */
 export async function registerUser(
   prisma: PrismaClient,
@@ -95,23 +96,21 @@ export async function registerUser(
         const claimed = await tx.inviteKey.updateMany({ where: { code, usedAt: null }, data: { usedAt: now } });
         if (claimed.count !== 1) throw new ServiceError("That invite key isn't valid or has already been used.", 403, "invite_invalid");
       }
-      const existing = await tx.user.findUnique({ where: { email } });
-      if (existing?.passwordHash) throw new ServiceError("An account with this email already exists. Sign in instead.", 409, "email_taken");
-      const made = existing
-        ? await tx.user.update({ where: { id: existing.id }, data: { passwordHash, lastLoginAt: now } })
-        : await tx.user.create({ data: { email, name: input.name.trim(), passwordHash, lastLoginAt: now } });
+      if (await tx.user.findUnique({ where: { email }, select: { id: true } })) throw emailTaken();
+      const made = await tx.user.create({ data: { email, name: input.name.trim(), passwordHash, lastLoginAt: now } });
       if (code) await tx.inviteKey.update({ where: { code }, data: { usedById: made.id } });
       return made;
     });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-      throw new ServiceError("An account with this email already exists. Sign in instead.", 409, "email_taken");
-    }
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw emailTaken();
     throw err;
   }
   await claimOrphanData(prisma, user.id);
   return user;
 }
+
+const emailTaken = () =>
+  new ServiceError("An account with this email already exists. Sign in - or, if you can't, ask the owner for a password reset key.", 409, "email_taken");
 
 /** The user for an email + password, or null. Takes the same time whether or not the account exists. */
 export async function authenticate(prisma: PrismaClient, emailRaw: string, password: string, now = new Date()): Promise<User | null> {
@@ -123,7 +122,7 @@ export async function authenticate(prisma: PrismaClient, emailRaw: string, passw
 
 /**
  * Set or change the password: changing one needs the current password; an
- * account without one (made with the old Google sign-in) just sets it.
+ * signed-in account without one just sets it.
  */
 export async function setPassword(prisma: PrismaClient, userId: string, input: { currentPassword?: string | null; password: string }): Promise<void> {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true } });

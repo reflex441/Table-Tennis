@@ -12,7 +12,7 @@ import { ACCESS_COOKIE, hasAccess } from "@/lib/auth/access";
  *    against the database before touching any data.
  */
 const ACCESS_FREE = ["/access", "/api/access", "/api/cron/dispatch", "/api/health", "/sw.js", "/manifest.webmanifest"];
-const PUBLIC_PATHS = ["/login", "/signup", "/api/cron/dispatch", "/api/health", "/sw.js", "/manifest.webmanifest", "/access", "/api/access"];
+const PUBLIC_PATHS = ["/login", "/signup", "/reset", "/api/cron/dispatch", "/api/health", "/sw.js", "/manifest.webmanifest", "/access", "/api/access"];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

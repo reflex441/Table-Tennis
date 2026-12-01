@@ -74,7 +74,7 @@ enum BetResult {
 
 /// An uploaded screenshot. Image bytes are stored in Postgres so the app
 /// has no extra storage dependency (files are capped at 8 MB).
-/// A person with an account. Signs in with email + password and/or Google.
+/// A person with an account. Signs in with email + password.
 model User {
   id              String    @id @default(cuid())
   createdAt       DateTime  @default(now()) @db.Timestamptz(3)
@@ -83,9 +83,8 @@ model User {
   email           String    @unique
   /// Display name (shown on the leaderboard).
   name            String
-  /// scrypt hash; null for Google-only accounts.
+  /// scrypt hash; null for accounts that never set one (they get a reset key from the owner).
   passwordHash    String?
-  googleId        String?   @unique
   lastLoginAt     DateTime? @db.Timestamptz(3)
   /// Last time the account used the site (any page or app check while signed in), at most every 10 minutes.
   lastSeenAt      DateTime? @db.Timestamptz(3)
@@ -109,6 +108,47 @@ model User {
   nbaBets       NbaBet[]
   invitesMade   InviteKey[]         @relation("inviteCreator")
   invitesUsed   InviteKey[]         @relation("inviteUser")
+  sessions      Session[]
+  resetKeys     PasswordResetKey[]
+  /// Sign-ins from before this (old-style cookies without a session row) no longer count:
+  /// set when the password changes or the account signs out everywhere.
+  sessionsRevokedAt DateTime? @db.Timestamptz(3)
+}
+
+/// One signed-in browser. Signing out deletes it, so its cookie stops working
+/// even if it was copied.
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// One-time key the owner makes so a named account can set a new password
+/// (a forgotten password, or an account that has none).
+model PasswordResetKey {
+  id        String    @id @default(cuid())
+  /// e.g. "PR-7KQ2-M9XP-4HDR" (stored upper-case).
+  code      String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+
+  @@index([userId])
+}
+
+/// Attempt counters for sign-in, sign-up and the access code, shared by every
+/// server instance. `key` is a hash (no emails or IP addresses are stored).
+model RateLimit {
+  key         String   @id
+  windowStart DateTime @db.Timestamptz(3)
+  count       Int      @default(0)
 }
 
 /// Server-generated secrets (e.g. the session signing key when SESSION_SECRET is not set).

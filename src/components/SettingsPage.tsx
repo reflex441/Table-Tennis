@@ -967,6 +967,17 @@ function AccountSection() {
     }
   };
 
+  const signOutOthers = async () => {
+    if (!window.confirm("Sign out of your account on every other device and browser? This one stays signed in.")) return;
+    setMsg(null);
+    try {
+      await api("/api/auth/sessions", { method: "DELETE" });
+      setMsg({ ok: true, text: "Every other device is signed out." });
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
   const saveName = async () => {
     setBusy(true);
     setMsg(null);
@@ -1049,13 +1060,19 @@ function AccountSection() {
         <button className="btn-ghost" onClick={() => void signOut()}>
           Sign out
         </button>
+        <button className="btn-ghost" onClick={() => void signOutOthers()}>
+          Sign out other devices
+        </button>
       </div>
-      <p className="mt-1 text-xs text-muted">Signing out also stops this browser getting your alarm notifications.</p>
+      <p className="mt-1 text-xs text-muted">
+        Signing out also stops this browser getting your alarm notifications. Sign out other devices ends every other sign-in of your account (they keep getting
+        notifications until you remove them under Subscribed devices). Changing your password does the same.
+      </p>
     </Section>
   );
 }
 
-/** Set a password (accounts from the old Google sign-in have none) or change it. */
+/** Set a password (an account that has none) or change it. */
 function PasswordForm({ hasPassword, onSaved }: { hasPassword: boolean; onSaved: () => void }) {
   const [open, setOpen] = useState(!hasPassword);
   const [current, setCurrent] = useState("");
@@ -1085,7 +1102,7 @@ function PasswordForm({ hasPassword, onSaved }: { hasPassword: boolean; onSaved:
     <div className="mt-3">
       {!hasPassword && (
         <p className="mb-2 rounded-md border border-warn/40 bg-warn/10 px-2 py-1.5 text-xs text-warn">
-          Your account has no password (it was made with Google sign-in, which has been removed). Set one now so you can sign in again.
+          Your account has no password yet. Set one now so you can sign in again.
         </p>
       )}
       {open ? (
@@ -1156,6 +1173,9 @@ function AccountsSection() {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The reset key just made (shown once, to send to that person).
+  const [resetKey, setResetKey] = useState<{ name: string; code: string; expiresAt: string } | null>(null);
+  const [copiedKey, setCopiedKey] = useState(false);
   useEffect(() => {
     let cancelled = false;
     // Not the owner (403): the section stays hidden.
@@ -1180,6 +1200,21 @@ function AccountsSection() {
       setBusy(null);
     }
   };
+  const makeResetKey = async (a: Account) => {
+    if (!window.confirm(`Make a password reset key for ${a.name}? Whoever has it can set ${a.name}'s password (once, within 7 days). Any earlier key for them stops working.`)) return;
+    setBusy(a.id);
+    setError(null);
+    setCopiedKey(false);
+    try {
+      const { key } = await api<{ key: { code: string; expiresAt: string } }>(`/api/accounts/${a.id}/reset-key`, { method: "POST" });
+      setResetKey({ name: a.name, ...key });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const resetLink = resetKey ? `${window.location.origin}/reset?key=${encodeURIComponent(resetKey.code)}` : "";
   const day = (iso: string | null) => (iso ? DateTime.fromISO(iso).toFormat("d LLL yyyy") : "never");
   const ago = (a: Account) => {
     const iso = a.lastSeenAt ?? a.lastLoginAt;
@@ -1189,7 +1224,7 @@ function AccountsSection() {
   return (
     <Section
       title={`Accounts (${accounts.length})`}
-      description="Everyone who has registered, newest first. Only you can see this. Last visit is when they last used the site (hover it for the exact time and their last sign-in). NBA tailing lets that account see your NBA picks on the Tailing page and copy them."
+      description="Everyone who has registered, newest first. Only you can see this. Last visit is when they last used the site (hover it for the exact time and their last sign-in). NBA tailing lets that account see your NBA picks on the Tailing page and copy them. Reset key makes a one-time link that lets that person set a new password (forgotten passwords, or accounts that have none)."
     >
       <div className="-mx-1 overflow-x-auto">
         <table className="w-full text-sm">
@@ -1201,6 +1236,7 @@ function AccountsSection() {
               <th className="px-1 py-1.5 text-right font-medium">Bets</th>
               <th className="px-1 py-1.5 text-right font-medium">NBA</th>
               <th className="px-1 py-1.5 text-right font-medium">NBA tailing</th>
+              <th className="px-1 py-1.5 text-right font-medium">Password</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -1239,11 +1275,42 @@ function AccountsSection() {
                     </button>
                   )}
                 </td>
+                <td className="px-1 py-1.5 text-right">
+                  {a.isOwner ? null : (
+                    <button
+                      type="button"
+                      className="btn-ghost whitespace-nowrap px-2 py-0.5 text-[11px]"
+                      disabled={busy === a.id}
+                      onClick={() => void makeResetKey(a)}
+                      title={`A one-time key ${a.name} can use to set a new password`}
+                    >
+                      Reset key
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {resetKey && (
+        <div className="mt-3 rounded-lg border border-over/40 bg-over/10 p-2 text-xs">
+          <p>
+            Password reset key for <b>{resetKey.name}</b> - send them this link. It works once, until{" "}
+            {DateTime.fromISO(resetKey.expiresAt).toFormat("d LLL yyyy")}, and signs them out everywhere else:
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <code className="min-w-0 break-all font-mono text-text">{resetLink}</code>
+            <button
+              type="button"
+              className="text-accent hover:underline"
+              onClick={() => void navigator.clipboard.writeText(resetLink).then(() => setCopiedKey(true), () => setCopiedKey(false))}
+            >
+              {copiedKey ? "Copied" : "Copy link"}
+            </button>
+          </div>
+        </div>
+      )}
       {error && <p className="mt-2 text-xs text-under">{error}</p>}
     </Section>
   );
