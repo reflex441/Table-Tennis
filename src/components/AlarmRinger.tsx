@@ -24,6 +24,18 @@ import { desktopApp } from "@/lib/desktop-bridge";
  */
 /** Default check interval; the server says when to check less often (as the month's free server time fills up). */
 const POLL_MS = 30_000;
+/**
+ * While an alarm rings, check this often, so confirming it on another browser
+ * or device stops it here soon (tabs of this browser are told at once, see
+ * ALARM_CHANNEL). Only for the few minutes an alarm rings.
+ */
+const RINGING_POLL_MS = 5_000;
+/** Tells the other tabs of this browser that an alarm was confirmed or skipped. */
+const ALARM_CHANNEL = "tt-alarms";
+
+function alarmChannel(): BroadcastChannel | null {
+  return typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(ALARM_CHANNEL);
+}
 const noopSubscribe = () => () => {};
 
 /**
@@ -44,6 +56,7 @@ export function AlarmRinger() {
   const [betInput, setBetInput] = useState<{ matchId: string; stake: string; odds: string; legs: LegDraft[] | null } | null>(null);
   const [betError, setBetError] = useState<string | null>(null);
   const enabled = isDesktop && settings.ringUntilAck && pathname !== "/login";
+  const isRinging = ringing.length > 0;
 
   const refresh = useCallback(async () => {
     try {
@@ -61,7 +74,7 @@ export function AlarmRinger() {
     if (!enabled) return;
     installAudioUnlock();
     const first = setTimeout(() => void refresh(), 0);
-    const timer = setInterval(() => void refresh(), pollMs);
+    const timer = setInterval(() => void refresh(), isRinging ? Math.min(pollMs, RINGING_POLL_MS) : pollMs);
     // The in-app notification is written just before the alarm is marked
     // triggered, so check again shortly after.
     let followUp: ReturnType<typeof setTimeout> | undefined;
@@ -71,8 +84,18 @@ export function AlarmRinger() {
       followUp = setTimeout(() => void refresh(), 4000);
     };
     const onMessage = (e: MessageEvent) => {
-      if (e.data?.type === "push-received" || e.data?.type === "alarm-acknowledged") void refresh();
+      if (e.data?.type === "alarm-acknowledged" && e.data.alarmId) {
+        // Confirmed in another tab (or on the notification): stop ringing here straight away.
+        setRinging((prev) => prev.filter((m) => m.alarm?.id !== e.data.alarmId));
+        void refresh();
+        // The dashboard in this tab shows it confirmed too.
+        window.dispatchEvent(new CustomEvent(NOTIFICATION_EVENT));
+      } else if (e.data?.type === "push-received" || e.data?.type === "alarm-acknowledged") {
+        void refresh();
+      }
     };
+    const channel = alarmChannel();
+    channel?.addEventListener("message", onMessage);
     window.addEventListener(NOTIFICATION_EVENT, onEvent);
     navigator.serviceWorker?.addEventListener("message", onMessage);
     document.addEventListener("visibilitychange", onEvent);
@@ -82,9 +105,10 @@ export function AlarmRinger() {
       clearInterval(timer);
       window.removeEventListener(NOTIFICATION_EVENT, onEvent);
       navigator.serviceWorker?.removeEventListener("message", onMessage);
+      channel?.close();
       document.removeEventListener("visibilitychange", onEvent);
     };
-  }, [enabled, refresh, pollMs]);
+  }, [enabled, refresh, pollMs, isRinging]);
 
   const active = enabled && ringing.length > 0;
 
@@ -230,6 +254,10 @@ export function AlarmRinger() {
       const reg = await navigator.serviceWorker?.getRegistration("/");
       (await reg?.getNotifications({ tag: `alarm-${match.alarm.id}` }))?.forEach((n) => n.close());
       setRinging((prev) => prev.filter((m) => m.id !== match.id));
+      // The other tabs of this browser stop too, without waiting for their next check.
+      const channel = alarmChannel();
+      channel?.postMessage({ type: "alarm-acknowledged", alarmId: match.alarm.id });
+      channel?.close();
       void refresh();
     } catch (err) {
       // The alarm keeps ringing until the server has the answer: say why, so it can be tried again.
