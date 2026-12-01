@@ -8,13 +8,14 @@ import { gradeNbaBetsIfDue } from "@/lib/nba/grading-service";
 import { autoFillBetsIfDue } from "@/lib/bets/auto-fill";
 import { deleteIdleMatchesIfDue } from "@/lib/alarms/idle-matches";
 import { deleteExpiredAuthRowsIfDue } from "@/lib/auth/sessions";
+import { syncTableTennisIfDue } from "@/lib/tt/sync";
 import { cronHealthy, lastCronRun } from "./heartbeat";
 
 /**
  * Run one dispatch pass against the database. Used by the in-process loop,
  * the standalone worker and the /api/cron/dispatch endpoint.
  */
-export async function runDispatchOnce(log?: (msg: string) => void): Promise<DispatchReport> {
+export async function runDispatchOnce(log?: (msg: string) => void, opts: { waitForSync?: boolean } = {}): Promise<DispatchReport> {
   const report = await dispatchDueAlarms({ store: createPrismaStore(db()), push: createWebPushSender(), log });
   // Started matches with a pick and no bet recorded: the pick becomes the bet (every minute).
   await autoFillBetsIfDue(db());
@@ -26,6 +27,10 @@ export async function runDispatchOnce(log?: (msg: string) => void): Promise<Disp
   await deleteExpiredAuthRowsIfDue(db());
   // NBA results from ESPN (every 10 minutes), after the alarms so they're never delayed.
   await gradeNbaBetsIfDue(db());
+  // Table tennis matches from BetsAPI (about once a minute). A long-running server doesn't wait for it, so the
+  // next alarm is never late; a serverless call (cron) must, or the work is cut off when it returns.
+  const sync = syncTableTennisIfDue(db());
+  if (opts.waitForSync ?? true) await sync;
   return report;
 }
 
@@ -85,7 +90,7 @@ export function startScheduler(opts: { intervalMs: number; log?: (msg: string) =
       state.busy = true;
       let delay = opts.intervalMs;
       try {
-        const report = await runDispatchOnce(log);
+        const report = await runDispatchOnce(log, { waitForSync: false });
         if (report.claimed || report.completed) log(JSON.stringify(report));
         const next = await createPrismaStore(db()).nextDueAt();
         if (next) delay = Math.max(250, Math.min(opts.intervalMs, next.getTime() - Date.now() + 50));

@@ -1,0 +1,141 @@
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { defaultLine, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
+
+/** The match list (H2H page) and one match's sheet, from the stored BetsAPI matches. */
+
+export interface TtOdds {
+  homeOdds: number | null;
+  awayOdds: number | null;
+  totalLine: number | null;
+  overOdds: number | null;
+  underOdds: number | null;
+}
+
+export interface TtMatch {
+  id: number;
+  time: string;
+  league: string;
+  /** 0 = not started, 1 = in play. */
+  status: number;
+  home: { id: number; name: string };
+  away: { id: number; name: string };
+  odds: TtOdds;
+  /** The line the stats use: the bookmaker's, else the H2H median. */
+  line: number;
+  summary: H2HSummary;
+  edge: EdgeResult | null;
+}
+
+export interface TtMatchDetail {
+  match: TtMatch;
+  /** Every finished meeting with the home player as A, newest first. */
+  h2h: H2HMatch[];
+}
+
+type EventRow = {
+  id: number;
+  time: Date;
+  league: string;
+  status: number;
+  homeId: number;
+  awayId: number;
+  homeSets: number | null;
+  awaySets: number | null;
+  homePoints: number[];
+  awayPoints: number[];
+};
+
+/** A past meeting turned round so `aId` is player A. */
+function orient(e: EventRow, aId: number): H2HMatch {
+  const aHome = e.homeId === aId;
+  return {
+    id: e.id,
+    time: e.time.toISOString(),
+    league: e.league,
+    aSets: (aHome ? e.homeSets : e.awaySets) ?? 0,
+    bSets: (aHome ? e.awaySets : e.homeSets) ?? 0,
+    aPoints: aHome ? e.homePoints : e.awayPoints,
+    bPoints: aHome ? e.awayPoints : e.homePoints,
+  };
+}
+
+/** Finished meetings (with a result) of each pair, newest first, keyed "lo:hi". */
+async function meetings(prisma: PrismaClient, pairs: [number, number][], before: Date): Promise<Map<string, EventRow[]>> {
+  const out = new Map<string, EventRow[]>();
+  if (!pairs.length) return out;
+  const rows = await prisma.$queryRaw<(EventRow & { pairLo: number; pairHi: number })[]>`
+    SELECT "id", "time", "league", "status", "homeId", "awayId", "homeSets", "awaySets", "homePoints", "awayPoints", "pairLo", "pairHi"
+      FROM "TtEvent"
+     WHERE "status" = 3 AND "homeSets" IS NOT NULL AND "time" < ${before}
+       AND ("pairLo", "pairHi") IN (${Prisma.join(pairs.map(([lo, hi]) => Prisma.sql`(${lo}, ${hi})`))})
+     ORDER BY "time" DESC`;
+  for (const r of rows) {
+    const key = `${r.pairLo}:${r.pairHi}`;
+    out.set(key, [...(out.get(key) ?? []), r]);
+  }
+  return out;
+}
+
+const pairOf = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)];
+
+const eventSelect = {
+  id: true,
+  time: true,
+  league: true,
+  status: true,
+  homeId: true,
+  awayId: true,
+  homeOdds: true,
+  awayOdds: true,
+  totalLine: true,
+  overOdds: true,
+  underOdds: true,
+} as const;
+
+type UpcomingRow = Prisma.TtEventGetPayload<{ select: typeof eventSelect }>;
+
+async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): Promise<{ match: TtMatch; h2h: H2HMatch[] }[]> {
+  const ids = [...new Set(rows.flatMap((r) => [r.homeId, r.awayId]))];
+  const players = new Map((await prisma.ttPlayer.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
+  const past = await meetings(prisma, rows.map((r) => pairOf(r.homeId, r.awayId)), now);
+  return rows.map((r) => {
+    const h2h = (past.get(pairOf(r.homeId, r.awayId).join(":")) ?? []).map((e) => orient(e, r.homeId));
+    const odds: TtOdds = { homeOdds: r.homeOdds, awayOdds: r.awayOdds, totalLine: r.totalLine, overOdds: r.overOdds, underOdds: r.underOdds };
+    const line = defaultLine(h2h, odds.totalLine);
+    return {
+      h2h,
+      match: {
+        id: r.id,
+        time: r.time.toISOString(),
+        league: r.league,
+        status: r.status,
+        home: { id: r.homeId, name: players.get(r.homeId) ?? "?" },
+        away: { id: r.awayId, name: players.get(r.awayId) ?? "?" },
+        odds,
+        line,
+        summary: summarize(h2h, line),
+        edge: edge(h2h, odds),
+      },
+    };
+  });
+}
+
+/** Matches starting from 10 minutes ago to `hours` ahead, soonest first. */
+export async function listUpcoming(prisma: PrismaClient, now = new Date(), hours = 12): Promise<TtMatch[]> {
+  const rows = await prisma.ttEvent.findMany({
+    where: { status: { in: [0, 1] }, time: { gte: new Date(now.getTime() - 10 * 60_000), lte: new Date(now.getTime() + hours * 3_600_000) } },
+    orderBy: [{ time: "asc" }, { id: "asc" }],
+    select: eventSelect,
+    take: 300,
+  });
+  return (await toMatches(prisma, rows, now)).map((m) => m.match);
+}
+
+/** One match with every past meeting of the two players (for the sheet). */
+export async function getMatchDetail(prisma: PrismaClient, id: number, now = new Date()): Promise<TtMatchDetail | null> {
+  const row = await prisma.ttEvent.findUnique({ where: { id }, select: eventSelect });
+  if (!row) return null;
+  // A finished match shows the meetings before it; an upcoming one all of them.
+  const [m] = await toMatches(prisma, [row], row.status === 3 ? row.time : now);
+  return m;
+}

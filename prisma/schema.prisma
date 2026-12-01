@@ -539,3 +539,53 @@ model UsageDay {
   cpuMs    Int    @default(0)
   requests Int    @default(0)
 }
+
+/// A table tennis player as BetsAPI knows them (BetsAPI calls players "teams").
+model TtPlayer {
+  id        Int      @id
+  name      String
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+
+/// A TT Cup / TT Elite / Czech Liga Pro match from BetsAPI: upcoming, live or
+/// finished. Kept for two years; the H2H stats are worked out from these.
+model TtEvent {
+  /// BetsAPI event id.
+  id         Int       @id
+  leagueId   Int
+  /// TT CUP, TT ELITE or CZECH LIGA PRO.
+  league     String
+  time       DateTime  @db.Timestamptz(3)
+  /// BetsAPI time_status: 0 not started, 1 in play, 3 ended, others = postponed, cancelled, retired...
+  status     Int       @db.SmallInt
+  homeId     Int
+  awayId     Int
+  /// The two player ids, smallest first: the same pair either way round (for H2H lookups).
+  pairLo     Int
+  pairHi     Int
+  /// Sets won (from "3-2").
+  homeSets   Int?      @db.SmallInt
+  awaySets   Int?      @db.SmallInt
+  /// Points in each set, in order.
+  homePoints Int[]     @db.SmallInt
+  awayPoints Int[]     @db.SmallInt
+  /// Bookmaker odds before the start (decimal): match winner, and the total points line.
+  homeOdds   Float?    @db.Real
+  awayOdds   Float?    @db.Real
+  totalLine  Float?    @db.Real
+  overOdds   Float?    @db.Real
+  underOdds  Float?    @db.Real
+  oddsAt     DateTime? @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([pairLo, pairHi, time])
+  @@index([status, time])
+  @@index([time])
+}
+
+/// Progress of the BetsAPI sync (which leagues, how far back the history goes, when each part last ran).
+model TtSync {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}

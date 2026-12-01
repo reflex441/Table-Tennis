@@ -27,6 +27,9 @@ import { SESSION_MAX_AGE_S, getSessionSecret, verifySessionToken } from "@/lib/a
 import { deleteExpiredAuthRows, endSession, resolveSession, revokeOtherSessions, startSession } from "@/lib/auth/sessions";
 import { createResetKey, resetPasswordWithKey } from "@/lib/auth/password-reset";
 import { rateLimited } from "@/lib/auth/rate-limit";
+import { storeEvents, syncStatus, syncTableTennis } from "@/lib/tt/sync";
+import { getMatchDetail, listUpcoming } from "@/lib/tt/queries";
+import type { BetsApi, ParsedOdds } from "@/lib/tt/betsapi";
 import { copyBets, getTailProfile, getTailedAccount } from "@/lib/tailing";
 import { setAvatar, toPublicUser } from "@/lib/auth/accounts";
 import { capitalizeStoredCompetitions, shortenStoredPlayerNames } from "@/lib/matching/tidy-names";
@@ -72,7 +75,7 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
 
   beforeEach(async () => {
     await prisma.$executeRawUnsafe(
-      `TRUNCATE "BetLeg", "Bet", "NotificationDelivery", "InAppNotification", "Alarm", "MatchStatistics", "MatchSource", "Match", "PushSubscription", "Settings", "Screenshot", "User", "AppSecret", "UsageDay", "RateLimit" CASCADE`,
+      `TRUNCATE "BetLeg", "Bet", "NotificationDelivery", "InAppNotification", "Alarm", "MatchStatistics", "MatchSource", "Match", "PushSubscription", "Settings", "Screenshot", "User", "AppSecret", "UsageDay", "RateLimit", "TtEvent", "TtPlayer", "TtSync" CASCADE`,
     );
     userId = (await prisma.user.create({ data: { email: "owner@example.com", name: "Owner" } })).id;
   });
@@ -498,6 +501,101 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect(await rateLimited(prisma, "login:someone@example.com", 5, 60_000, at(61))).toBe(false);
     expect(await rateLimited(prisma, "login:else@example.com", 5, 60_000, at(1))).toBe(false);
     expect((await prisma.rateLimit.findMany()).some((r) => r.key.includes("@"))).toBe(false);
+  });
+
+  it("table tennis: BetsAPI matches are synced (pages, missing set scores, odds, history) and give the H2H", async () => {
+    const now = new Date("2026-12-01T10:00:00Z");
+    const t = (minutes: number) => String(Math.floor(now.getTime() / 1000) + minutes * 60);
+    const ev = (id: number, minutes: number, status: number, league: { id: string; name: string }, home: number, away: number, sets?: [string, string][]) => ({
+      id: String(id),
+      sport_id: "92",
+      time: t(minutes),
+      time_status: String(status),
+      league,
+      home: { id: String(home), name: `Player ${home}` },
+      away: { id: String(away), name: `Player ${away}` },
+      ss: sets ? `${sets.filter(([h, a]) => +h > +a).length}-${sets.filter(([h, a]) => +h < +a).length}` : null,
+      ...(sets ? { scores: Object.fromEntries(sets.map(([home, away], i) => [String(i + 1), { home, away }])) } : {}),
+    });
+    const cup = { id: "29128", name: "TT Cup" };
+    const liga = { id: "22742", name: "Czech Liga Pro" };
+    const other = { id: "1", name: "Setka Cup" };
+    // 60 upcoming TT Cup matches (two pages), one between players 1 and 2, a Czech Liga Pro one, and a league that isn't followed.
+    const upcoming = [ev(900, 30, 0, cup, 1, 2), ...Array.from({ length: 59 }, (_, i) => ev(1000 + i, 40 + i, 0, cup, 10 + i, 200 + i)), ev(999, 35, 0, other, 7, 8), ev(998, 45, 0, liga, 3, 4)];
+    const results = [
+      ev(500, -60 * 24, 3, cup, 2, 1, [["11", "9"], ["11", "7"], ["11", "5"]]), // 2 beat 1 3-0, 54 pts (player 2 at home)
+      ev(501, -60 * 30, 3, cup, 1, 2, [["11", "13"], ["11", "8"], ["9", "11"], ["11", "6"], ["12", "10"]]), // 1 won 3-2, 102 pts
+      { ...ev(502, -60 * 50, 3, liga, 1, 2), ss: "3-1" }, // listed without set scores: read from the event view
+    ];
+    const viewed = ev(502, -60 * 50, 3, liga, 1, 2, [["11", "5"], ["7", "11"], ["11", "8"], ["11", "9"]]);
+    const calls: string[] = [];
+    let used = 0;
+    const page = <T,>(list: T[], p = 1) => ({ results: list.slice((p - 1) * 50, p * 50), total: list.length });
+    const api: BetsApi = {
+      async events(kind, { leagueId, day, page: p }) {
+        used++;
+        calls.push(`${kind}:${leagueId ?? "all"}:${day ?? ""}:${p ?? 1}`);
+        if (kind === "upcoming") return page(leagueId ? upcoming.filter((e) => e.league.id === String(leagueId)) : upcoming, p);
+        return page(results.filter((e) => e.league.id === String(leagueId) && (!day || day === "20261127")), p);
+      },
+      async view(ids) {
+        used++;
+        calls.push(`view:${ids.join(",")}`);
+        return ids.includes(502) ? [viewed] : [];
+      },
+      async odds(id): Promise<ParsedOdds> {
+        used++;
+        calls.push(`odds:${id}`);
+        return id === 900 ? { homeOdds: 2.3, awayOdds: 1.53, totalLine: 74.5, overOdds: 1.833, underOdds: 1.909 } : { homeOdds: null, awayOdds: null, totalLine: null, overOdds: null, underOdds: null };
+      },
+      remaining: () => 3000,
+      used: () => used,
+    };
+
+    const first = await syncTableTennis(prisma, { api, now, maxRequests: 200, budgetMs: 60_000 });
+    expect(first.error).toBeUndefined();
+    // Leagues found from the upcoming list of all table tennis; the other league is ignored.
+    const status = await syncStatus(prisma, now);
+    expect(status.leagues.map((l) => l.league).sort()).toEqual(["CZECH LIGA PRO", "TT CUP"]);
+    expect(await prisma.ttEvent.count({ where: { leagueId: 1 } })).toBe(0);
+    // Both pages of upcoming TT Cup matches were read.
+    expect(calls).toContain("upcoming:29128::2");
+    expect(await prisma.ttEvent.count({ where: { status: 0 } })).toBe(61);
+    // The match listed without set scores got them from the event view.
+    expect(calls).toContain("view:502");
+    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 502 } })).toMatchObject({ homeSets: 3, awaySets: 1, homePoints: [11, 7, 11, 11], awayPoints: [5, 11, 8, 9] });
+    // Odds of the next hours' matches.
+    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 900 } })).toMatchObject({ homeOdds: 2.3, totalLine: 74.5 });
+    // The history goes back day by day, a little each run.
+    expect(status.historyProgress).toBeGreaterThan(0);
+    expect(status.matches).toBe(64);
+
+    // The list: H2H of players 1 and 2 from player 1's side (2 wins out of 3, a 3-0 loss, a 3-2 and a 3-1 win).
+    const list = await listUpcoming(prisma, now);
+    const m900 = list.find((m) => m.id === 900)!;
+    expect(m900).toMatchObject({ home: { name: "Player 1" }, away: { name: "Player 2" }, line: 74.5, league: "TT CUP" });
+    expect(m900.summary).toMatchObject({ matches: 3, aWins: 2, bWins: 1, lastPoints: 54, sweep: { n: 1, of: 3 }, fiveSets: { n: 1 } });
+    expect(m900.edge).toBeNull(); // fewer than 5 meetings
+    expect(list.find((m) => m.id === 1001)?.summary.matches).toBe(0);
+    const detail = (await getMatchDetail(prisma, 900, now))!;
+    expect(detail.h2h.map((h) => [h.id, h.aSets, h.bSets])).toEqual([
+      [500, 0, 3],
+      [501, 3, 2],
+      [502, 3, 1],
+    ]);
+    expect(detail.h2h[0]).toMatchObject({ aPoints: [9, 7, 5], bPoints: [11, 11, 11] });
+
+    // Within 5 minutes nothing is due again except more history; another sync can't run at the same time.
+    calls.length = 0;
+    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 60_000), maxRequests: 5, budgetMs: 60_000 });
+    expect(calls.every((c) => c.startsWith("ended:"))).toBe(true);
+    await prisma.ttSync.update({ where: { key: "lock" }, data: { value: new Date(now.getTime() + 600_000).toISOString() } });
+    expect((await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 120_000) })).skipped).toBe("another sync is running");
+
+    // Saving the same match again keeps its set scores when the new copy has none; no token, no sync.
+    await storeEvents(prisma, [{ id: 502, leagueId: 22742, league: "CZECH LIGA PRO", time: new Date(), status: 3, home: { id: 1, name: "Player 1" }, away: { id: 2, name: "Player 2" }, homeSets: null, awaySets: null, homePoints: [], awayPoints: [] }]);
+    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 502 } })).toMatchObject({ homeSets: 3, homePoints: [11, 7, 11, 11] });
+    expect((await syncTableTennis(prisma, { api: null })).skipped).toBe("BETSAPI_TOKEN is not set");
   });
 
   it("generates and keeps a session secret when SESSION_SECRET is not set", async () => {

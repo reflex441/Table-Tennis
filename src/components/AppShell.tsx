@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Bell, LayoutDashboard, LogOut, Settings, Trophy, Upload, AlertTriangle, TrendingUp, Users, X } from "lucide-react";
+import { Bell, LayoutDashboard, LogOut, Settings, Swords, Trophy, Upload, AlertTriangle, TrendingUp, Users, X } from "lucide-react";
 import type { PublicUser } from "@/lib/auth/accounts";
 import { signOut } from "@/lib/sign-out";
 import { Avatar } from "./Avatar";
@@ -14,6 +14,7 @@ import { BasketballIcon } from "./nba/BasketballIcon";
 
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/h2h", label: "H2H", icon: Swords },
   { href: "/upload", label: "Upload", icon: Upload },
   { href: "/profit", label: "Profit", icon: TrendingUp },
   { href: "/nba", label: "NBA", icon: BasketballIcon },
@@ -67,7 +68,7 @@ export function AppShell({ children, dbError, user }: { children: React.ReactNod
       <Onboarding user={user} />
 
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden">
-        <div className="grid grid-cols-7">
+        <div className="grid grid-cols-8">
           {NAV.map(({ href, label, icon: Icon }) => {
             const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
             return (

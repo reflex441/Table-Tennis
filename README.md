@@ -42,6 +42,21 @@ The **NBA** page tracks tipsters' NBA picks - no alarms, just profit:
 - **Game date:** read from a slip when it shows the game ("SAT 8:40PM ET"); typed in, it's the day the game is played where you are (a 7 PM ET game is the next morning in Sydney; the time of day doesn't matter, and the US date works too). A scanned pick with no game shown is set to **tomorrow** (picks sent today are for tonight's US games, which are tomorrow in Sydney); change it in the review if the game is another day. NBA dates are just the day (no time). **Check results** also looks at bets up to a year old, so you can test it on a past game, and its message lists why each unsettled bet wasn't settled (the same note shows under the bet). ESPN is asked like a browser, with a second ESPN address as a backup, and a day with no games is asked again for preseason games.
 - NBA bets never appear on the table tennis Profit page, the leaderboard or Tailing.
 
+## H2H (table tennis stats from BetsAPI)
+
+The **H2H** page lists the upcoming TT Cup, TT Elite and Czech Liga Pro matches (the next 12 hours) with each pair of players' head-to-head: number of meetings, the last meeting's points and date, sweep %, first set over 18.5 %, sets past 11 (per match · % of sets), the O/U record and % at the line, split % (1-1 after two sets), 5-set % and an **EDGE** bar (the H2H over or under rate minus the bookmaker's chance at its line, margin removed; needs the line and 5+ meetings). Odds are shown American style (+130 / -189). Click a match for its sheet:
+
+- **Head-to-head:** wins each, win rate, total meetings, last played and its points.
+- **Key stats:** a **line slider** (the bookmaker's total points line, else the H2H median, ±8) - O/U %, first set over 18.5, sweep and split rate all follow it.
+- **Rolling windows:** O/U at the line, average points, sweep, split and first set over 18.5 over the last 5 / 10 / 20 / 50 meetings.
+- **Spread adjuster:** pick a player and a points handicap (-15.5 to +15.5): how often they covered (points won minus points lost over the match, plus the spread), pushes, the average margin and how the margins were spread out.
+- **Correct score predictor:** how often each player won 3-0, 3-1 and 3-2; the most common result is highlighted.
+- **Moneyline analysis:** one win probability from the bookmaker's odds (margin removed, counts double), all meetings and the last 10 (small samples pulled towards 50%), plus the last 5 results.
+- **Match history:** every meeting with its date, points, OVER / UNDER at the line and each set's score (20 at a time).
+- **Add alarm** puts the match on your dashboard as a personal play: the players ("Surname F."), start, league, your default reminder, the O/U record and % at the line on screen and the pick it points to (OVER above 50%, UNDER below), with the bookmaker's odds for that pick.
+
+**Setting it up:** add your BetsAPI token as `BETSAPI_TOKEN` (Vercel → Settings → Environment Variables, then redeploy). The app keeps its own copy of the matches, so opening a match costs **no** API requests: from the alarm checker it reads the upcoming matches every 5 minutes, new results every 10, the odds of the next 4 hours' matches every 10, and the history backwards one day at a time until **two years** are stored (a few hours at first; the page shows how far it has got). At most 30 requests a minute, and the history waits when fewer than 800 of the hour's 3600 are left. Matches older than two years are deleted hourly (two years is about 100-150 MB). `BETSAPI_LEAGUE_IDS` can fix the league ids if finding them by name ever goes wrong.
+
 ## Accounts and leaderboard
 
 **Access code (optional):** set `ACCESS_CODE` (e.g. on Vercel → Environment Variables) and every visitor must enter it before they see anything, including the login page. Each device asks once (it's remembered for a year); changing the code makes everyone enter the new one. Codes ignore upper/lower case. The alarm checker (`/api/cron/dispatch`) keeps working without it.
