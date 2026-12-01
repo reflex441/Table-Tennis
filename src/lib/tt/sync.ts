@@ -9,7 +9,7 @@ import { MAX_PAGE, PER_PAGE, createBetsApi, followedLeague, needsSetScores, pars
  * (every minute) within a request and time budget:
  *  - upcoming matches every 5 minutes, new results every 10,
  *  - pre-match odds of the next few hours' matches every 10 minutes,
- *  - the history, day by day backwards, until two years are stored,
+ *  - the history, day by day backwards (several pages at once), until two years are stored,
  *  - hourly: matches older than two years are deleted.
  * About 360 requests an hour once the history is in (BetsAPI allows 3600).
  */
@@ -22,8 +22,10 @@ const LEAGUES_EVERY_MS = 24 * 3_600_000;
 const PRUNE_EVERY_MS = 3_600_000;
 /** Odds are read for matches starting within this long. */
 const ODDS_AHEAD_MS = 4 * 3_600_000;
-/** Below this many requests left this hour, the history waits (the live parts keep going). */
-const KEEP_FOR_LIVE = 800;
+/** Below this many requests left this hour, the history waits (the live parts need about 360 an hour). */
+const KEEP_FOR_LIVE = 400;
+/** History pages read at the same time. */
+const PARALLEL = 8;
 
 interface LeagueRef {
   id: number;
@@ -33,8 +35,10 @@ interface LeagueRef {
 interface Backfill {
   /** The day being read (YYYYMMDD, UTC), going backwards. */
   day: string;
-  leagueIndex: number;
-  page: number;
+  /** Per league id: the next page of this day to read (missing = 1; 0 = the league's day is read). */
+  next: Record<string, number>;
+  /** Per league id: how many matches the day has (known once its first page is read). */
+  totals: Record<string, number>;
   done: boolean;
 }
 
@@ -108,7 +112,9 @@ export async function syncTableTennis(
   if (!api) return { skipped: "BETSAPI_TOKEN is not set", requests: 0, stored: 0 };
   const now = opts.now ?? new Date();
   const started = Date.now();
-  const maxRequests = opts.maxRequests ?? 30;
+  // Up to 90 a minute: with the live parts that's most of BetsAPI's 3600 an hour while the history loads,
+  // and the history stops at KEEP_FOR_LIVE so the live parts always have enough.
+  const maxRequests = opts.maxRequests ?? 90;
   // Leaves room in the cron call (60 s) for the alarms and the NBA results.
   const budgetMs = opts.budgetMs ?? 20_000;
   if (!(await takeLock(prisma, now, budgetMs + 30_000))) return { skipped: "another sync is running", requests: 0, stored: 0 };
@@ -116,6 +122,7 @@ export async function syncTableTennis(
   const report: SyncReport = { requests: 0, stored: 0 };
   const startUsed = api.used();
   const room = (reserve = 0) => api.used() - startUsed < maxRequests - reserve && Date.now() - started < budgetMs;
+  const requestsLeft = () => (Date.now() - started < budgetMs ? maxRequests - (api.used() - startUsed) : 0);
   const store = async (raw: unknown[]) => {
     const events = raw.map(parseEvent).filter((e): e is ParsedEvent => e !== null);
     // Finished matches listed without their set points: read them from the event view (10 at a time).
@@ -158,7 +165,7 @@ export async function syncTableTennis(
         await refreshOdds(prisma, api, now, room);
         await setState(prisma, "oddsAt", now.toISOString());
       }
-      report.backfillDay = await backfill(prisma, leagues, now, readAll, () => room() && (api.remaining() ?? Infinity) >= KEEP_FOR_LIVE);
+      report.backfillDay = await backfill(prisma, api, leagues, now, store, () => ((api.remaining() ?? Infinity) >= KEEP_FOR_LIVE ? requestsLeft() : 0));
       if (await due(prisma, "pruneAt", PRUNE_EVERY_MS, now)) {
         await prune(prisma, now);
         await setState(prisma, "pruneAt", now.toISOString());
@@ -238,38 +245,70 @@ async function refreshOdds(prisma: PrismaClient, api: BetsApi, now: Date, room: 
   }
 }
 
-/** Read the history backwards, one league-day at a time, until two years are stored. Returns the day reached. */
+/**
+ * Read the history backwards a day at a time until two years are stored. A
+ * day's pages are read several at a time (all leagues together; once a
+ * league's first page says how many matches the day has, the rest of its
+ * pages at once) and saved together in one write. Returns the day reached.
+ */
 async function backfill(
   prisma: PrismaClient,
+  api: BetsApi,
   leagues: LeagueRef[],
   now: Date,
-  readAll: (kind: "ended", params: { leagueId: number; day: string }, fromPage: number, reserve: number) => Promise<number | null>,
-  canGo: () => boolean,
+  store: (raw: unknown[]) => Promise<void>,
+  /** Requests this run may still make for the history (0 = stop). */
+  allowance: () => number,
 ): Promise<string> {
   const oldest = utcDay(new Date(now.getTime() - HISTORY_DAYS * 86_400_000));
+  const fresh = (day: string): Backfill => ({ day, next: {}, totals: {}, done: false });
   let state: Backfill;
   try {
     state = JSON.parse((await getState(prisma, "backfill")) ?? "") as Backfill;
     if (!/^\d{8}$/.test(state.day)) throw new Error("no state");
+    // Saved by the earlier one-page-at-a-time version: read that day again.
+    if (!state.next || !state.totals) state = { ...fresh(state.day), done: Boolean(state.done) };
   } catch {
     // Start the day before yesterday: today and yesterday are kept fresh by the results refresh.
-    state = { day: dayBefore(dayBefore(utcDay(now))), leagueIndex: 0, page: 1, done: false };
+    state = fresh(dayBefore(dayBefore(utcDay(now))));
   }
-  while (!state.done && canGo()) {
+  const lastPage = (id: number) => Math.min(MAX_PAGE, Math.max(1, Math.ceil((state.totals[id] ?? 0) / PER_PAGE)));
+  while (!state.done) {
     if (state.day < oldest) {
       state.done = true;
       break;
     }
-    const league = leagues[state.leagueIndex];
-    if (!league) {
-      state = { day: dayBefore(state.day), leagueIndex: 0, page: 1, done: false };
+    const pending = leagues.filter((l) => (state.next[l.id] ?? 1) !== 0);
+    if (!pending.length) {
+      state = fresh(dayBefore(state.day));
       continue;
     }
-    // Leave a few requests for set scores read from the event view.
-    const next = await readAll("ended", { leagueId: league.id, day: state.day }, state.page, 3);
-    if (next === null) state = { ...state, leagueIndex: state.leagueIndex + 1, page: 1 };
-    else if (next === state.page) break; // out of room for this run: carry on next time
-    else state = { ...state, page: next };
+    // Keep a few requests for set scores read from the event view.
+    const left = allowance() - 3;
+    if (left <= 0) break;
+    // Leagues whose day size is known: every page left; the others: their first page.
+    const wanted = pending.flatMap((l) => {
+      const from = state.next[l.id] ?? 1;
+      const to = state.totals[l.id] === undefined ? from : lastPage(l.id);
+      return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => ({ league: l, page: from + i }));
+    });
+    const batch = wanted.slice(0, left);
+    const raw: unknown[] = [];
+    for (let i = 0; i < batch.length; i += PARALLEL) {
+      const pages = await Promise.all(batch.slice(i, i + PARALLEL).map((r) => api.events("ended", { leagueId: r.league.id, day: state.day, page: r.page })));
+      pages.forEach((p, j) => {
+        raw.push(...p.results);
+        state.totals[batch[i + j].league.id] = p.total;
+      });
+    }
+    // One write for the whole batch (parallel writes of the same players could deadlock).
+    await store(raw);
+    for (const l of pending) {
+      const read = batch.filter((r) => r.league.id === l.id).length;
+      if (!read) continue;
+      const next = (state.next[l.id] ?? 1) + read;
+      state.next[l.id] = next > lastPage(l.id) ? 0 : next;
+    }
   }
   await setState(prisma, "backfill", JSON.stringify(state));
   return state.day;

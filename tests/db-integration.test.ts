@@ -598,6 +598,73 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect((await syncTableTennis(prisma, { api: null })).skipped).toBe("BETSAPI_TOKEN is not set");
   });
 
+  it("table tennis history loads several pages at a time and picks up where the earlier version stopped", async () => {
+    const now = new Date("2026-12-01T10:00:00Z");
+    const league = (id: string, name: string) => ({ id, name });
+    const cup = league("29128", "TT Cup");
+    const liga = league("22742", "Czech Liga Pro");
+    let id = 100;
+    const match = (lg: { id: string; name: string }, day: string, i: number) => ({
+      id: String(id++),
+      sport_id: "92",
+      time: String(Date.parse(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}T12:00:00Z`) / 1000 + i * 60),
+      time_status: "3",
+      league: lg,
+      home: { id: String(1 + (i % 7)), name: `P${1 + (i % 7)}` },
+      away: { id: String(20 + (i % 5)), name: `Q${20 + (i % 5)}` },
+      ss: "3-0",
+      scores: { "1": { home: "11", away: "5" }, "2": { home: "11", away: "6" }, "3": { home: "11", away: "7" } },
+    });
+    // The earlier version had read part of 28 Nov; that day is read again in full. 27 Nov: 120 TT Cup + 60 Liga Pro matches.
+    const days: Record<string, unknown[]> = {
+      "20261128": [...Array.from({ length: 30 }, (_, i) => match(cup, "20261128", i))],
+      "20261127": [...Array.from({ length: 120 }, (_, i) => match(cup, "20261127", i)), ...Array.from({ length: 60 }, (_, i) => match(liga, "20261127", i))],
+    };
+    await prisma.ttSync.createMany({
+      data: [
+        { key: "leagues", value: JSON.stringify([{ id: 29128, league: "TT CUP" }, { id: 22742, league: "CZECH LIGA PRO" }]) },
+        { key: "leaguesAt", value: now.toISOString() },
+        { key: "upcomingAt", value: now.toISOString() },
+        { key: "resultsAt", value: now.toISOString() },
+        { key: "oddsAt", value: now.toISOString() },
+        { key: "backfill", value: JSON.stringify({ day: "20261128", leagueIndex: 1, page: 1, done: false }) },
+      ],
+    });
+    let used = 0;
+    let inFlight = 0;
+    let most = 0;
+    const read: string[] = [];
+    const api: BetsApi = {
+      async events(_kind, { leagueId, day, page = 1 }) {
+        used++;
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight--;
+        read.push(`${day}:${leagueId}:${page}`);
+        const list = (days[day ?? ""] ?? []).filter((e) => (e as { league: { id: string } }).league.id === String(leagueId));
+        return { results: list.slice((page - 1) * 50, page * 50), total: list.length };
+      },
+      view: async () => [],
+      odds: async () => ({ homeOdds: null, awayOdds: null, totalLine: null, overOdds: null, underOdds: null }),
+      remaining: () => 3000,
+      used: () => used,
+    };
+    const r = await syncTableTennis(prisma, { api, now, maxRequests: 30, budgetMs: 60_000 });
+    expect(r.error).toBeUndefined();
+    // Both leagues' first pages together, then TT Cup's other pages together.
+    expect(most).toBeGreaterThan(1);
+    expect(read).toEqual(expect.arrayContaining(["20261128:29128:1", "20261128:22742:1", "20261127:29128:1", "20261127:29128:2", "20261127:29128:3", "20261127:22742:2"]));
+    // Each page once: 28 Nov (2 leagues x 1 page) + 27 Nov (3 + 2 pages) + one empty page per league for each older day.
+    expect(read.filter((x) => x.startsWith("20261127:")).sort()).toEqual(["20261127:22742:1", "20261127:22742:2", "20261127:29128:1", "20261127:29128:2", "20261127:29128:3"]);
+    expect(await prisma.ttEvent.count()).toBe(210);
+    // 30 requests, 3 kept for set scores: it stops part-way and carries on from there next time.
+    expect(used).toBeLessThanOrEqual(30);
+    const state = JSON.parse((await prisma.ttSync.findUniqueOrThrow({ where: { key: "backfill" } })).value);
+    expect(state.day < "20261127").toBe(true);
+    expect(state.done).toBe(false);
+  });
+
   it("generates and keeps a session secret when SESSION_SECRET is not set", async () => {
     const saved = process.env.SESSION_SECRET;
     delete process.env.SESSION_SECRET;
