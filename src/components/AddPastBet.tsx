@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Calculator, Check, Loader2, Plus, ScanText, X } from "lucide-react";
 import { SlipScanner } from "./SlipScanner";
 import { BetCalculator } from "./BetCalculator";
-import { combineStakes } from "@/lib/bets/slip-combine";
+import { combineSlipParts, combineStakes } from "@/lib/bets/slip-combine";
 import { DateTime } from "luxon";
 import { api } from "@/lib/client-api";
 import { fromLocalInputValue } from "@/lib/format";
@@ -21,6 +21,19 @@ import { guessCompetition } from "@/lib/bets/league-index";
 import { unitSizeAt } from "@/lib/bets/unit-size";
 
 type Result = "WON" | "LOST" | "VOID" | "PENDING";
+
+/** One account's bet in "the same bet on several accounts": its stake (money), odds and its own result. */
+interface AccountBet {
+  money: string;
+  odds: string;
+  result: Result;
+}
+
+const ACCOUNT_RESULTS: [Result, string][] = [
+  ["WON", "Hit"],
+  ["LOST", "Lost"],
+  ["VOID", "Void"],
+];
 
 /** The match hasn't started yet (checked when saving). */
 const inFuture = (iso: string) => Date.parse(iso) > Date.now();
@@ -112,18 +125,35 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
 
   // The same bet on several accounts at different odds ($100 @ 1.90 + $80 @ 1.87): one stake, at the odds the
   // total pays out at ((100 x 1.90 + 80 x 1.87) / 180 = 1.8867). Null = one bet.
-  const [accounts, setAccounts] = useState<{ money: string; odds: string }[] | null>(null);
+  const [accounts, setAccounts] = useState<AccountBet[] | null>(null);
   const amount = (v: string) => {
     const n = Number(v.replace(/[^\d.]/g, ""));
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
-  const placed = (accounts ?? []).map((a) => ({ money: amount(a.money), odds: amount(a.odds) })).filter((a) => a.money > 0);
+  const placed = (accounts ?? []).map((a) => ({ money: amount(a.money), odds: amount(a.odds), result: a.result })).filter((a) => a.money > 0);
+  // One line hit and another lost (or was void): saved as a split bet, one pick per result, so the profit is exact.
+  const mixed = new Set(placed.map((a) => a.result)).size > 1;
+  const split = mixed ? combineSlipParts(placed.map((a) => ({ stake: a.money, odds: a.odds > 1 ? a.odds : null, result: a.result, pointsLine: null }))) : null;
   const combined = combineStakes(placed.map((a) => ({ stake: a.money, odds: a.odds || null })));
   const totalMoney = combined.stake;
   const combinedUnits = totalMoney > 0 && unitSize > 0 ? Math.round((totalMoney / unitSize) * 10_000) / 10_000 : null;
-  const combinedOdds = combined.odds;
-  const startAccounts = () => setAccounts([{ money: moneyShown, odds: f.odds }, { money: "", odds: "" }]);
-  const setAccount = (i: number, patch: Partial<{ money: string; odds: string }>) => setAccounts((list) => list && list.map((a, j) => (j === i ? { ...a, ...patch } : a)));
+  const combinedOdds = mixed ? null : combined.odds;
+  /** What the bets made in money (null while one is unsettled or a win has no odds). */
+  const accountsProfit = placed.length && placed.every((a) => a.result !== "PENDING" && (a.result !== "WON" || a.odds > 1))
+    ? Math.round(placed.reduce((sum, a) => sum + (a.result === "WON" ? a.money * (a.odds - 1) : a.result === "LOST" ? -a.money : 0), 0) * 100) / 100
+    : null;
+  // Split the amount over two accounts ($300 -> $150 + $150), both at the odds typed so far and both a hit.
+  const startAccounts = () => {
+    const total = amount(moneyShown);
+    const half = Math.floor((total / 2) * 100) / 100;
+    const rest = Math.round((total - half) * 100) / 100;
+    const result: Result = f.result === "PENDING" ? "PENDING" : "WON";
+    setAccounts([
+      { money: total > 0 ? String(rest) : "", odds: f.odds, result },
+      { money: total > 0 ? String(half) : "", odds: f.odds, result },
+    ]);
+  };
+  const setAccount = (i: number, patch: Partial<AccountBet>) => setAccounts((list) => list && list.map((a, j) => (j === i ? { ...a, ...patch } : a)));
   const removeAccount = (i: number) => {
     const rest = (accounts ?? []).filter((_, j) => j !== i);
     if (rest.length > 1) return setAccounts(rest);
@@ -132,7 +162,7 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
     setAccounts(null);
     if (only) {
       setMoney(only.money.trim() ? only.money : null);
-      set({ odds: only.odds });
+      set({ odds: only.odds, result: only.result });
     }
   };
 
@@ -143,14 +173,17 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
     if (accounts) {
       if (!placed.length) return setError("Enter how much you bet on each account.");
       if (placed.some((a) => a.odds && a.odds <= 1)) return setError("Odds must be decimal odds above 1.00 (e.g. 1.90).");
-      if (f.result === "WON" && placed.some((a) => !a.odds)) return setError("Enter the odds of each bet so the win can be counted.");
+      if (placed.some((a) => a.result === "WON" && !a.odds)) return setError("Enter the odds of each bet that hit, so the win can be counted.");
+      if (split && !f.selection) return setError("Choose the pick: bets that settled differently are saved as a split bet on that pick.");
+      if (split?.legs && split.legs.length > 3) return setError("At most 3 different results (hit, lost, void).");
     }
     const line = f.pointsLine.trim() ? Number(f.pointsLine) : null;
     if (!f.player1.trim() || !f.player2.trim()) return setError("Enter both players.");
     if (!startsAt) return setError("Enter the date and time of the match.");
     if (inFuture(startsAt)) return setError("That's in the future - add upcoming matches with Upload or Manual so you get the alarm.");
     if (!Number.isFinite(stake) || stake <= 0) return setError(money === null && !accounts ? "Units must be a number above 0." : "Enter the amount you staked, e.g. 150.");
-    if (odds === null && f.result === "WON") return setError("Enter the odds so the profit of a win can be counted.");
+    // (With several accounts each line's odds were checked above; a split bet has no one set of odds.)
+    if (!accounts && odds === null && f.result === "WON") return setError("Enter the odds so the profit of a win can be counted.");
     if (odds !== null && (!Number.isFinite(odds) || odds <= 1)) return setError("Odds must be decimal odds above 1.00 (e.g. 1.85).");
     if (line !== null && !Number.isFinite(line)) return setError("The line must be a number, e.g. 74.5 (or -4.5 for a spread).");
     setBusy(true);
@@ -171,12 +204,14 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
           stake: Math.round(stake * 10_000) / 10_000,
           // Typed in money: the single bets it's made of, so the same bets on a scanned slip later aren't counted twice.
           ...(accounts
-            ? { parts: placed.map((a) => ({ stake: Math.round((a.money / unitSize) * 10_000) / 10_000, odds: a.odds > 1 ? a.odds : null, result: f.result })) }
+            ? { parts: placed.map((a) => ({ stake: Math.round((a.money / unitSize) * 10_000) / 10_000, odds: a.odds > 1 ? a.odds : null, result: a.result })) }
             : money !== null && unitsFromMoney
               ? { parts: [{ stake: unitsFromMoney, odds, result: f.result }] }
               : {}),
+          // Different results on different accounts: one pick per result (stakes in units).
+          ...(split?.legs ? { legs: split.legs.map((l) => ({ stake: Math.round((l.stake / unitSize) * 10_000) / 10_000, odds: l.odds, result: l.result })) } : {}),
           odds,
-          result: f.result,
+          result: accounts ? (split ? split.result : (placed[0]?.result ?? f.result)) : f.result,
         },
       });
       notify(
@@ -320,12 +355,21 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
         )}
         <div>
           <span className="label">Result</span>
-          {seg(f.result, [["WON", "Won"], ["LOST", "Lost"], ["VOID", "Void"], ["PENDING", "Not settled"]] as const, (v) => set({ result: v }), "Result")}
+          {seg(
+            // With several accounts: their result when they agree (none shown when they differ); a click sets them all.
+            accounts ? (new Set(accounts.map((a) => a.result)).size > 1 ? ("" as Result) : (accounts[0]?.result ?? f.result)) : f.result,
+            [["WON", "Won"], ["LOST", "Lost"], ["VOID", "Void"], ["PENDING", "Not settled"]] as const,
+            (v) => {
+              set({ result: v });
+              if (accounts) setAccounts(accounts.map((a) => ({ ...a, result: v })));
+            },
+            "Result",
+          )}
         </div>
       </div>
       {accounts && (
         <div className="mt-3 rounded-lg border border-line p-2" aria-label="Bets on different accounts">
-          <p className="label">The same bet on different accounts · combined into one</p>
+          <p className="label">The same bet on different accounts · combined into one · each line hit, lost or void on its own</p>
           <div className="flex flex-col gap-1.5">
             {accounts.map((a, i) => (
               <div key={i} className="flex items-center gap-2 text-sm">
@@ -348,6 +392,20 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
                   onChange={(e) => setAccount(i, { odds: e.target.value })}
                   aria-label={`Bet ${i + 1} odds`}
                 />
+                <span className="flex rounded-lg border border-line p-0.5 text-xs" role="radiogroup" aria-label={`Bet ${i + 1} result`}>
+                  {ACCOUNT_RESULTS.map(([r, text]) => (
+                    <button
+                      key={r}
+                      type="button"
+                      role="radio"
+                      aria-checked={a.result === r}
+                      className={`rounded-md px-2 py-0.5 ${a.result === r ? (r === "WON" ? "bg-over/15 font-semibold text-over" : r === "LOST" ? "bg-under/15 font-semibold text-under" : "bg-panel-2 font-semibold text-text") : "text-muted hover:text-text"}`}
+                      onClick={() => setAccount(i, { result: r })}
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </span>
                 <button type="button" className="rounded-md p-1 text-muted hover:text-under" onClick={() => removeAccount(i)} aria-label={`Remove bet ${i + 1}`}>
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -356,7 +414,7 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             {accounts.length < 10 && (
-              <button type="button" className="text-accent hover:underline" onClick={() => setAccounts([...accounts, { money: "", odds: "" }])}>
+              <button type="button" className="text-accent hover:underline" onClick={() => setAccounts([...accounts, { money: "", odds: "", result: "WON" }])}>
                 + Another account
               </button>
             )}
@@ -369,6 +427,18 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
                     {" "}
                     @ <span className="font-semibold text-text">{combinedOdds}</span> (pays {settings.currency}
                     {(combined.payout ?? 0).toFixed(2)} if it wins)
+                  </>
+                )}
+                {split && <> · saved as a split bet ({split.legs?.length} picks, one per result)</>}
+                {accountsProfit !== null && (
+                  <>
+                    {" "}
+                    · profit{" "}
+                    <span className={`font-semibold ${accountsProfit > 0 ? "text-over" : accountsProfit < 0 ? "text-under" : "text-text"}`}>
+                      {accountsProfit > 0 ? "+" : accountsProfit < 0 ? "-" : ""}
+                      {settings.currency}
+                      {Math.abs(accountsProfit).toFixed(2)}
+                    </span>
                   </>
                 )}
               </span>
