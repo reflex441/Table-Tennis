@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { DateTime } from "luxon";
-import { Swords, TriangleAlert } from "lucide-react";
+import { LayoutGrid, Rows3, Swords, TriangleAlert } from "lucide-react";
 import type { TtMatch } from "@/lib/tt/queries";
 import type { SyncStatus } from "@/lib/tt/sync";
 import { americanOdds, type Rate } from "@/lib/tt/h2h";
@@ -26,6 +26,8 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
   const [status, setStatus] = useState(initialStatus);
   const [league, setLeague] = useState<string>("ALL");
   const [open, setOpen] = useState<number | null>(null);
+  // Table (the default) or compact cards; remembered on this device.
+  const view = useSyncExternalStore(subscribeView, readView, () => "table" as const);
 
   const reload = useCallback(async () => {
     try {
@@ -63,12 +65,33 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
             Upcoming TT Cup, TT Elite and Czech Liga Pro matches with the players&apos; head-to-head · times in {settings.timezone} · click a match for the full stats
           </p>
         </div>
-        <Segmented
-          label="League"
-          value={league}
-          options={[{ id: "ALL", label: "All" }, ...COMPETITIONS.map((c) => ({ id: c, label: c }))]}
-          onChange={setLeague}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            label="League"
+            value={league}
+            options={[{ id: "ALL", label: "All" }, ...COMPETITIONS.map((c) => ({ id: c, label: c }))]}
+            onChange={setLeague}
+          />
+          <div className="flex rounded-lg border border-line bg-panel p-0.5 text-xs" role="radiogroup" aria-label="Show as">
+            {(
+              [
+                ["table", "Table", Rows3],
+                ["cards", "Cards", LayoutGrid],
+              ] as const
+            ).map(([v, label, Icon]) => (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={view === v}
+                onClick={() => chooseView(v)}
+                className={`flex items-center gap-1 rounded-md px-2.5 py-1 ${view === v ? "bg-panel-2 font-semibold text-text" : "text-muted hover:text-text"}`}
+              >
+                <Icon className="h-3.5 w-3.5" /> {label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       <SyncNote status={status} />
@@ -77,17 +100,22 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
         <p className="card px-4 py-12 text-center text-sm text-muted">
           {status?.configured ? "No upcoming matches in the next 12 hours yet - they appear as BetsAPI lists them." : "No matches yet."}
         </p>
+      ) : view === "cards" ? (
+        <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+          {shown.map((m) => (
+            <MatchCard key={m.id} match={m} timezone={settings.timezone} active={m.id === open} onOpen={() => setOpen(m.id)} />
+          ))}
+        </ul>
       ) : (
         <ul className="card divide-y divide-line overflow-hidden">
           {shown.map((m) => (
-            <MatchRow key={m.id} match={m} timezone={settings.timezone} onOpen={() => setOpen(m.id)} />
+            <MatchRow key={m.id} match={m} timezone={settings.timezone} active={m.id === open} onOpen={() => setOpen(m.id)} />
           ))}
         </ul>
       )}
 
       {index >= 0 && (
         <MatchSheet
-          key={shown[index].id}
           match={shown[index]}
           onClose={() => setOpen(null)}
           onPrev={index > 0 ? () => setOpen(shown[index - 1].id) : null}
@@ -131,11 +159,115 @@ function SyncNote({ status }: { status: SyncStatus | null }) {
   );
 }
 
-/** "51%" coloured for over/under-type stats: green at 55%+, red at 45% or less; `neutral` for sweep / 5-set. */
-function Pct({ r, strong = false, neutral = false }: { r: Rate; strong?: boolean; neutral?: boolean }) {
+const VIEW_KEY = "tt-h2h-view";
+type View = "table" | "cards";
+const viewListeners = new Set<() => void>();
+let viewFallback: View = "table";
+
+/** The chosen view, remembered on this device (falls back to memory when storage is blocked). */
+function readView(): View {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === "cards" ? "cards" : "table";
+  } catch {
+    return viewFallback;
+  }
+}
+
+function subscribeView(listener: () => void) {
+  viewListeners.add(listener);
+  const onStorage = (e: StorageEvent) => e.key === VIEW_KEY && listener();
+  window.addEventListener("storage", onStorage);
+  return () => {
+    viewListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function chooseView(v: View) {
+  viewFallback = v;
+  try {
+    window.localStorage.setItem(VIEW_KEY, v);
+  } catch {
+    /* kept in memory instead */
+  }
+  viewListeners.forEach((l) => l());
+}
+
+/**
+ * "51%". Only the O/U % is coloured (green at 55%+, red at 45% or less, amber
+ * between), like EDGE; every other number is plain, so those two stand out.
+ */
+function Pct({ r, strong = false, colour = false }: { r: Rate; strong?: boolean; colour?: boolean }) {
   if (r.pct === null) return <span className="text-muted">–</span>;
-  const tone = neutral ? "text-text" : r.pct >= 55 ? "text-over" : r.pct <= 45 ? "text-under" : "text-warn";
+  const tone = !colour ? "text-text" : r.pct >= 55 ? "text-over" : r.pct <= 45 ? "text-under" : "text-warn";
   return <span className={`tabular ${strong ? "font-semibold" : ""} ${tone}`}>{r.pct}%</span>;
+}
+
+/** The EDGE bar and its value, the one other coloured number. */
+function EdgeBar({ match: m }: { match: TtMatch }) {
+  return (
+    <>
+      <span className="h-1.5 w-full overflow-hidden rounded-full bg-line">
+        {m.edge && <span className={`block h-full rounded-full ${m.edge.edge >= 10 ? "bg-over" : m.edge.edge >= 5 ? "bg-lime-400" : "bg-warn"}`} style={{ width: `${Math.min(100, m.edge.edge * 3)}%` }} />}
+      </span>
+      <span className="shrink-0 text-center text-xs tabular text-muted">{m.edge ? `${m.edge.edge}% ${m.edge.side === "OVER" ? "O" : "U"}` : "—"}</span>
+    </>
+  );
+}
+
+const edgeTitle = (m: TtMatch) => (m.edge ? `EDGE ${m.edge.side}: H2H ${m.edge.hitRate}% vs bookmaker ${m.edge.implied}% at ${m.odds.totalLine}` : "EDGE needs the bookmaker's line and 5+ meetings");
+
+/** The compact card view: players, odds and start on top, then the numbers that matter most. */
+function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; timezone: string; active: boolean; onOpen: () => void }) {
+  const s = m.summary;
+  const pill = (label: string, value: React.ReactNode) => (
+    <span className="inline-flex items-baseline gap-1.5 rounded-md bg-panel-2 px-2 py-1 text-xs">
+      <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">{label}</span>
+      <span className="font-semibold tabular text-text">{value}</span>
+    </span>
+  );
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className={`card flex h-full w-full flex-col gap-2.5 p-3 text-left transition-[transform,border-color] duration-150 hover:border-muted/40 active:scale-[.985] motion-reduce:transition-none ${active ? "border-amber-400/70" : ""}`}
+      >
+        <span className="grid w-full grid-cols-[minmax(0,1fr)_auto] gap-2">
+          <span className="min-w-0">
+            <span className="flex items-center gap-1.5 truncate text-sm font-semibold">
+              {m.home.name} <OddsChip odds={m.odds.homeOdds} />
+            </span>
+            <span className="flex items-center gap-1.5 truncate text-sm font-semibold">
+              {m.away.name} <OddsChip odds={m.odds.awayOdds} />
+            </span>
+          </span>
+          <span className="flex flex-col items-end gap-1 text-xs text-muted">
+            <span className="text-sm font-semibold tabular text-text">
+              {formatTime(m.time, timezone)}
+              {m.status === 1 && <span className="ml-1 chip bg-under/20 text-[10px] text-under">LIVE</span>}
+            </span>
+            <span className="chip bg-panel-2 text-[10px]">{m.league}</span>
+          </span>
+        </span>
+        {s.matches === 0 ? (
+          <span className="text-xs italic text-muted">No H2H found yet</span>
+        ) : (
+          <>
+            <span className="flex flex-wrap gap-1.5">
+              {pill("H2H", s.matches)}
+              {pill(`O/U ${m.line}`, <Pct r={s.over} colour />)}
+              {pill("Sweep", <Pct r={s.sweep} />)}
+              {s.lastPoints !== null && pill("Last", `${s.lastPoints} pts`)}
+            </span>
+            <span className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-xs text-muted" title={edgeTitle(m)}>
+              EDGE <EdgeBar match={m} />
+            </span>
+          </>
+        )}
+      </button>
+    </li>
+  );
 }
 
 function OddsChip({ odds }: { odds: number | null }) {
@@ -144,12 +276,16 @@ function OddsChip({ odds }: { odds: number | null }) {
   return <span className={`chip tabular ${text.startsWith("+") ? "bg-over/10 text-over" : "bg-line text-muted"}`}>{text}</span>;
 }
 
-function MatchRow({ match: m, timezone, onOpen }: { match: TtMatch; timezone: string; onOpen: () => void }) {
+function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; timezone: string; active: boolean; onOpen: () => void }) {
   const s = m.summary;
   const label = (t: string) => <span className="w-14 shrink-0 text-[10px] font-semibold uppercase tracking-wide text-muted">{t}</span>;
   return (
     <li>
-      <button type="button" onClick={onOpen} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-2.5 text-left hover:bg-panel-2/60 md:grid-cols-[minmax(0,14rem)_5rem_6rem_minmax(0,1fr)_minmax(0,1fr)_6rem]">
+      <button
+        type="button"
+        onClick={onOpen}
+        className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-2.5 text-left transition-colors hover:bg-panel-2/60 md:grid-cols-[minmax(0,14rem)_5rem_6rem_minmax(0,1fr)_minmax(0,1fr)_6rem] ${active ? "bg-panel-2/80" : ""}`}
+      >
         <span className="min-w-0">
           <span className="flex items-center gap-1.5 truncate text-sm font-semibold">
             {m.home.name} <OddsChip odds={m.odds.homeOdds} />
@@ -180,11 +316,11 @@ function MatchRow({ match: m, timezone, onOpen }: { match: TtMatch; timezone: st
             <span className="col-span-2 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs md:col-span-1 md:grid-cols-1">
               <span className="flex items-center">
                 {label("H2H")}
-                <span className="font-semibold tabular text-warn">{s.matches}</span>
+                <span className="font-semibold tabular text-text">{s.matches}</span>
               </span>
               <span className="flex items-center">
                 {label("Sweep")}
-                <Pct r={s.sweep} neutral />
+                <Pct r={s.sweep} />
               </span>
               <span className="flex items-center">
                 {label("O18.5")}
@@ -192,21 +328,21 @@ function MatchRow({ match: m, timezone, onOpen }: { match: TtMatch; timezone: st
               </span>
               <span className="flex items-center">
                 {label("OT")}
-                <span className="tabular text-warn">
+                <span className="tabular text-text">
                   {s.overtimePerMatch ?? "–"} · {s.overtimeSets.pct ?? "–"}%
                 </span>
               </span>
             </span>
             <span className="col-span-2 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs md:col-span-1 md:grid-cols-1">
               <span className="flex items-center">
-                {label("O/U")}
+                {label(`O/U ${m.line}`)}
                 <span className="tabular text-text">
-                  {s.over.n}/{s.over.of - s.over.n} · <Pct r={s.over} />
+                  {s.over.n}/{s.over.of - s.over.n} · <Pct r={s.over} colour strong />
                 </span>
               </span>
-              <span className="flex items-center">
-                {label("Line")}
-                <span className="tabular text-muted">{m.line}</span>
+              <span className="flex items-center" title="The bookmaker's total points line (the stats use 74.5; change it in the game's sheet)">
+                {label("Book")}
+                <span className="tabular text-muted">{m.odds.totalLine ?? "–"}</span>
               </span>
               <span className="flex items-center">
                 {label("Split")}
@@ -214,16 +350,13 @@ function MatchRow({ match: m, timezone, onOpen }: { match: TtMatch; timezone: st
               </span>
               <span className="flex items-center">
                 {label("5-set")}
-                <Pct r={s.fiveSets} neutral />
+                <Pct r={s.fiveSets} />
               </span>
             </span>
           </>
         )}
-        <span className="col-span-2 flex items-center gap-2 md:col-span-1 md:flex-col md:items-stretch md:gap-1" title={m.edge ? `EDGE ${m.edge.side}: H2H ${m.edge.hitRate}% vs bookmaker ${m.edge.implied}%` : "EDGE needs the bookmaker's line and 5+ meetings"}>
-          <span className="h-1.5 w-full overflow-hidden rounded-full bg-line">
-            {m.edge && <span className={`block h-full rounded-full ${m.edge.edge >= 10 ? "bg-over" : m.edge.edge >= 5 ? "bg-lime-400" : "bg-warn"}`} style={{ width: `${Math.min(100, m.edge.edge * 3)}%` }} />}
-          </span>
-          <span className="shrink-0 text-center text-xs tabular text-muted">{m.edge ? `${m.edge.edge}% ${m.edge.side === "OVER" ? "O" : "U"}` : "—"}</span>
+        <span className="col-span-2 flex items-center gap-2 md:col-span-1 md:flex-col md:items-stretch md:gap-1" title={edgeTitle(m)}>
+          <EdgeBar match={m} />
         </span>
       </button>
     </li>

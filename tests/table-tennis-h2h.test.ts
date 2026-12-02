@@ -3,8 +3,11 @@ import { followedLeague, needsSetScores, parseEvent, parseOdds } from "@/lib/tt/
 import {
   americanOdds,
   correctScores,
-  defaultLine,
+  DEFAULT_LINE,
+  LINE_MAX,
+  LINE_MIN,
   edge,
+  inPeriod,
   isSplit,
   moneyline,
   rollingWindows,
@@ -128,10 +131,21 @@ describe("H2H stats", () => {
     expect(isSplit(h2h[3])).toBe(false);
   });
 
-  it("starts the line at the bookmaker's, else at the H2H median as a half point", () => {
-    expect(defaultLine(h2h, 76.5)).toBe(76.5);
-    expect(defaultLine(h2h, null)).toBe(88.5); // totals 42, 52, 88, 90, 97 -> median 88
-    expect(defaultLine([], null)).toBe(74.5);
+  it("every game starts at a 74.5 line, with a wide slider range", () => {
+    expect(DEFAULT_LINE).toBe(74.5);
+    expect(LINE_MIN).toBeLessThanOrEqual(45.5);
+    expect(LINE_MAX).toBeGreaterThanOrEqual(110.5);
+  });
+
+  it("filters the meetings to this year or the last 6 months, in your timezone", () => {
+    const at = (iso: string) => ({ ...h2h[0], id: nextId++, time: iso });
+    const list = [at("2026-11-30T10:00:00Z"), at("2026-06-15T10:00:00Z"), at("2026-01-01T00:30:00Z"), at("2025-12-31T14:00:00Z"), at("2025-05-01T10:00:00Z")];
+    const now = new Date("2026-12-01T10:00:00Z");
+    expect(inPeriod(list, "all", "Australia/Sydney", now)).toHaveLength(5);
+    // 2025-12-31 14:00 UTC is already 1 Jan 2026 (01:00) in Sydney.
+    expect(inPeriod(list, "year", "Australia/Sydney", now)).toHaveLength(4);
+    expect(inPeriod(list, "year", "UTC", now)).toHaveLength(3);
+    expect(inPeriod(list, "6m", "Australia/Sydney", now)).toHaveLength(2);
   });
 
   it("rolling windows count only the most recent meetings", () => {

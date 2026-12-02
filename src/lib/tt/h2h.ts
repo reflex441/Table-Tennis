@@ -1,3 +1,5 @@
+import { DateTime } from "luxon";
+
 /**
  * Head-to-head stats of two table tennis players, from their past matches
  * (finished, with set scores). Every match is turned round so player A is the
@@ -84,16 +86,21 @@ export function summarize(matches: H2HMatch[], line: number): H2HSummary {
   };
 }
 
-/**
- * The line to start the slider on: the bookmaker's total points line when
- * known, else the H2H median total, as a half point (74 -> 74.5).
- */
-export function defaultLine(matches: H2HMatch[], bookLine: number | null): number {
-  if (bookLine !== null && Number.isFinite(bookLine)) return bookLine;
-  const totals = withPoints(matches).map(totalPoints).sort((a, b) => a - b);
-  if (!totals.length) return 74.5;
-  const mid = totals.length % 2 ? totals[(totals.length - 1) / 2] : (totals[totals.length / 2 - 1] + totals[totals.length / 2]) / 2;
-  return Math.floor(mid) + 0.5;
+/** Every game's stats start at this total points line (the slider moves it). */
+export const DEFAULT_LINE = 74.5;
+/** The line slider's range. */
+export const LINE_MIN = 40.5;
+export const LINE_MAX = 120.5;
+
+/** The meetings a sheet's numbers are worked out from: all of them, this calendar year, or the last 6 months. */
+export type Period = "all" | "year" | "6m";
+
+/** Meetings in the period, in the viewer's timezone (newest first, as given). */
+export function inPeriod(matches: H2HMatch[], period: Period, timezone: string, now = new Date()): H2HMatch[] {
+  if (period === "all") return matches;
+  const here = DateTime.fromJSDate(now, { zone: timezone });
+  const from = (period === "year" ? here.startOf("year") : here.minus({ months: 6 })).toMillis();
+  return matches.filter((m) => Date.parse(m.time) >= from);
 }
 
 export interface WindowRow {

@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
-import { defaultLine, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
+import { DEFAULT_LINE, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
 
 /** The match list (H2H page) and one match's sheet, from the stored BetsAPI matches. */
 
@@ -20,7 +20,7 @@ export interface TtMatch {
   home: { id: number; name: string };
   away: { id: number; name: string };
   odds: TtOdds;
-  /** The line the stats use: the bookmaker's, else the H2H median. */
+  /** The line the stats use (74.5 for every game; the bookmaker's own is in odds.totalLine). */
   line: number;
   summary: H2HSummary;
   edge: EdgeResult | null;
@@ -101,7 +101,7 @@ async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): 
   return rows.map((r) => {
     const h2h = (past.get(pairOf(r.homeId, r.awayId).join(":")) ?? []).map((e) => orient(e, r.homeId));
     const odds: TtOdds = { homeOdds: r.homeOdds, awayOdds: r.awayOdds, totalLine: r.totalLine, overOdds: r.overOdds, underOdds: r.underOdds };
-    const line = defaultLine(h2h, odds.totalLine);
+    const line = DEFAULT_LINE;
     return {
       h2h,
       match: {

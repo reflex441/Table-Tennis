@@ -1,31 +1,139 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { DateTime } from "luxon";
-import { BellPlus, Check, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
+import { BellPlus, Check, ChevronLeft, ChevronRight, Loader2, Minus, Plus, X } from "lucide-react";
 import type { TtMatch, TtMatchDetail } from "@/lib/tt/queries";
 import {
+  DEFAULT_LINE,
+  LINE_MAX,
+  LINE_MIN,
   SET_SCORES,
   correctScores,
+  edge,
+  inPeriod,
   moneyline,
   rollingWindows,
   spreadStats,
   summarize,
   totalPoints,
   type H2HMatch,
+  type Period,
   type Rate,
 } from "@/lib/tt/h2h";
 import { api } from "@/lib/client-api";
 import { useSettings } from "../SettingsProvider";
 
 const HISTORY_PAGE = 20;
+/** How long the sheet takes to slide in or out (keep in step with duration-300 below). */
+const SLIDE_MS = 300;
 
-/** The full H2H of one match: everything works out again in the browser as the sliders move. */
+const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * The sheet of one game. On a computer it slides in from the right over a
+ * fading background; on a phone it rises from the bottom and can be dragged
+ * down by its handle to close. Closing slides it back out. ‹ › slide the
+ * content sideways to the previous / next game. No motion when the device
+ * asks for reduced motion.
+ */
 export function MatchSheet({ match, onClose, onPrev, onNext }: { match: TtMatch; onClose: () => void; onPrev: (() => void) | null; onNext: (() => void) | null }) {
+  const [entered, setEntered] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [dir, setDir] = useState<"prev" | "next" | null>(null);
+  const [drag, setDrag] = useState<{ start: number; dy: number } | null>(null);
+
+  useEffect(() => {
+    const r = requestAnimationFrame(() => setEntered(true));
+    return () => cancelAnimationFrame(r);
+  }, []);
+
+  const close = useCallback(() => {
+    setDrag(null);
+    setLeaving(true);
+    window.setTimeout(onClose, reducedMotion() ? 0 : SLIDE_MS);
+  }, [onClose]);
+  const goPrev = useCallback(() => {
+    if (!onPrev) return;
+    setDir("prev");
+    onPrev();
+  }, [onPrev]);
+  const goNext = useCallback(() => {
+    if (!onNext) return;
+    setDir("next");
+    onNext();
+  }, [onNext]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+      else if (e.target instanceof HTMLInputElement) return;
+      else if (e.key === "ArrowLeft") goPrev();
+      else if (e.key === "ArrowRight") goNext();
+    };
+    document.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [close, goPrev, goNext]);
+
+  const visible = entered && !leaving;
+  // Phone: drag the handle down; let go past 100 px to close, else it springs back.
+  const onHandleDown = (e: React.PointerEvent) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ start: e.clientY, dy: 0 });
+  };
+  const onHandleMove = (e: React.PointerEvent) => drag && setDrag({ ...drag, dy: Math.max(0, e.clientY - drag.start) });
+  const onHandleUp = () => {
+    if (!drag) return;
+    if (drag.dy > 100) close();
+    else setDrag(null);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[90]" role="dialog" aria-modal="true" aria-label={`${match.home.name} vs ${match.away.name}`}>
+      <div className={`absolute inset-0 bg-black/70 backdrop-blur-sm transition-opacity duration-300 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`} onClick={close} />
+      <div
+        style={drag && drag.dy > 0 ? { translate: `0 ${drag.dy}px` } : undefined}
+        className={`absolute inset-x-0 bottom-0 flex h-[92dvh] flex-col rounded-t-2xl border-t border-line bg-bg shadow-2xl shadow-black/60 sm:inset-x-auto sm:inset-y-0 sm:right-0 sm:h-full sm:w-full sm:max-w-xl sm:rounded-none sm:border-l sm:border-t-0 ${
+          drag ? "" : "transition-[translate] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none"
+        } ${visible ? "translate-y-0 sm:translate-x-0" : "translate-y-full sm:translate-x-full sm:translate-y-0"}`}
+      >
+        <div
+          className="flex shrink-0 cursor-grab touch-none justify-center pb-1 pt-2.5 active:cursor-grabbing sm:hidden"
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={onHandleUp}
+          onPointerCancel={onHandleUp}
+          aria-hidden="true"
+        >
+          <span className="h-1.5 w-10 rounded-full bg-line" />
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <SheetContent key={match.id} match={match} dir={dir} onClose={close} onPrev={onPrev ? goPrev : null} onNext={onNext ? goNext : null} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const PERIODS: { id: Period; label: (year: number) => string }[] = [
+  { id: "all", label: () => "All time" },
+  { id: "year", label: (year) => String(year) },
+  { id: "6m", label: () => "Last 6 months" },
+];
+
+/** One game's numbers: everything works out again in the browser as the period, line and spread change. */
+function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch; dir: "prev" | "next" | null; onClose: () => void; onPrev: (() => void) | null; onNext: (() => void) | null }) {
   const { settings } = useSettings();
+  const tz = settings.timezone;
   const [detail, setDetail] = useState<TtMatchDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [line, setLine] = useState(match.line);
+  const [period, setPeriod] = useState<Period>("all");
+  const [line, setLine] = useState(DEFAULT_LINE);
   const [winSide, setWinSide] = useState<"a" | "b">("a");
   const [spreadSide, setSpreadSide] = useState<"a" | "b">("a");
   const [spread, setSpread] = useState(-3.5);
@@ -41,31 +149,22 @@ export function MatchSheet({ match, onClose, onPrev, onNext }: { match: TtMatch;
     };
   }, [match.id]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      else if (e.key === "ArrowLeft" && onPrev && !(e.target instanceof HTMLInputElement)) onPrev();
-      else if (e.key === "ArrowRight" && onNext && !(e.target instanceof HTMLInputElement)) onNext();
-    };
-    document.addEventListener("keydown", onKey);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = overflow;
-    };
-  }, [onClose, onPrev, onNext]);
-
-  const h2h = useMemo(() => detail?.h2h ?? [], [detail]);
+  const all = useMemo(() => detail?.h2h ?? [], [detail]);
+  const year = DateTime.now().setZone(tz).year;
+  const counts = useMemo(() => Object.fromEntries(PERIODS.map((p) => [p.id, inPeriod(all, p.id, tz).length])) as Record<Period, number>, [all, tz]);
+  const h2h = useMemo(() => inPeriod(all, period, tz), [all, period, tz]);
+  const s = useMemo(() => summarize(h2h, line), [h2h, line]);
+  const periodEdge = useMemo(() => edge(h2h, match.odds), [h2h, match.odds]);
   const a = match.home.name;
   const b = match.away.name;
-  const s = useMemo(() => summarize(h2h, line), [h2h, line]);
-  const start = DateTime.fromISO(match.time).setZone(settings.timezone);
+  const start = DateTime.fromISO(match.time).setZone(tz);
+  const setLineClamped = (n: number) => setLine(Math.min(LINE_MAX, Math.max(LINE_MIN, n)));
+  const slide = dir === "next" ? "animate-[sheet-from-right_.3s_cubic-bezier(.2,.8,.2,1)]" : dir === "prev" ? "animate-[sheet-from-left_.3s_cubic-bezier(.2,.8,.2,1)]" : "animate-[sheet-fade-up_.4s_cubic-bezier(.2,.8,.2,1)_.06s_both]";
 
   return (
-    <div className="fixed inset-0 z-[90] flex justify-end bg-black/70 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`${a} vs ${b}`} onClick={onClose}>
-      <div className="flex h-full w-full max-w-xl flex-col overflow-y-auto border-l border-line bg-bg p-4 shadow-2xl sm:p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start justify-between gap-2">
+    <div className={`p-4 pt-2 motion-reduce:animate-none sm:p-5 ${slide}`}>
+      <div className="sticky top-0 z-10 -mx-4 bg-bg/95 px-4 pb-3 pt-2 backdrop-blur sm:-mx-5 sm:px-5 sm:pt-0">
+        <div className="flex items-start justify-between gap-2 pt-1 sm:pt-5">
           <div className="min-w-0">
             <h2 className="truncate text-lg font-semibold">
               {a} <span className="font-normal text-muted">vs</span> {b}
@@ -76,10 +175,10 @@ export function MatchSheet({ match, onClose, onPrev, onNext }: { match: TtMatch;
             </p>
           </div>
           <div className="flex shrink-0 gap-1">
-            <IconButton label="Previous match" disabled={!onPrev} onClick={() => onPrev?.()}>
+            <IconButton label="Previous game" disabled={!onPrev} onClick={() => onPrev?.()}>
               <ChevronLeft className="h-4 w-4" />
             </IconButton>
-            <IconButton label="Next match" disabled={!onNext} onClick={() => onNext?.()}>
+            <IconButton label="Next game" disabled={!onNext} onClick={() => onNext?.()}>
               <ChevronRight className="h-4 w-4" />
             </IconButton>
             <IconButton label="Close" onClick={onClose}>
@@ -87,114 +186,162 @@ export function MatchSheet({ match, onClose, onPrev, onNext }: { match: TtMatch;
             </IconButton>
           </div>
         </div>
-
-        <AddAlarm match={match} h2h={h2h} line={line} />
-
-        {error && <p className="mt-4 rounded-lg bg-under/10 px-3 py-2 text-sm text-under">{error}</p>}
-        {!detail && !error && (
-          <p className="mt-8 flex items-center justify-center gap-2 text-sm text-muted">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading the head-to-head…
-          </p>
-        )}
-        {detail && h2h.length === 0 && <p className="card mt-4 px-4 py-8 text-center text-sm text-muted">These two haven&apos;t met in the stored history yet.</p>}
-
-        {detail && h2h.length > 0 && (
-          <div className="mt-4 flex flex-col gap-5">
-            <Section title="Head-to-head">
-              <div className="card p-4">
-                <p className="text-center text-4xl font-bold tabular">
-                  <span className="text-over">{s.aWins}</span> <span className="text-muted">–</span> <span className="text-under">{s.bWins}</span>
-                </p>
-                <p className="text-center text-[11px] text-muted">
-                  {a} – {b}
-                </p>
-                <Toggle a={a} b={b} value={winSide} onChange={setWinSide} />
-                <div className="mt-3 flex items-center justify-between text-sm">
-                  <span className="text-muted">Win rate — {winSide === "a" ? a : b}</span>
-                  <Ring pct={s.matches ? Math.round(((winSide === "a" ? s.aWins : s.bWins) / s.matches) * 100) : null} />
-                </div>
-                <dl className="mt-3 divide-y divide-line text-sm">
-                  <Row label="Total matches" value={String(s.matches)} />
-                  <Row label="Last played" value={s.lastTime ? DateTime.fromISO(s.lastTime).setZone(settings.timezone).toFormat("dd.MM.yyyy") : "–"} />
-                  <Row label="Last match points" value={s.lastPoints === null ? "–" : String(s.lastPoints)} tone="text-warn" />
-                </dl>
-              </div>
-            </Section>
-
-            <Section title="Key stats — all meetings">
-              <div className="card p-3">
-                <div className="flex items-center gap-3">
-                  <span>
-                    <span className="label">Line</span>
-                    <span className="block text-2xl font-semibold tabular">{line}</span>
-                  </span>
-                  <span className="text-[11px] text-muted tabular">{match.line - 8}</span>
-                  <input
-                    type="range"
-                    min={match.line - 8}
-                    max={match.line + 8}
-                    step={1}
-                    value={line}
-                    onChange={(e) => setLine(Number(e.target.value))}
-                    className="min-w-0 flex-1 accent-amber-400"
-                    aria-label="Total points line"
-                  />
-                  <span className="text-[11px] text-muted tabular">{match.line + 8}</span>
-                </div>
-                {match.odds.totalLine !== null && line !== match.odds.totalLine && (
-                  <button className="mt-1 text-[11px] text-accent hover:underline" onClick={() => setLine(match.odds.totalLine!)}>
-                    Back to the bookmaker&apos;s line ({match.odds.totalLine})
-                  </button>
-                )}
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <StatCard title={`O/U ${line}`} rate={s.over} sub={`${s.over.n} over · ${s.over.of - s.over.n} under`} />
-                <StatCard title="O18.5 first set" rate={s.firstSetOver} sub={`${s.firstSetOver.n} over · ${s.firstSetOver.of - s.firstSetOver.n} under`} />
-                <StatCard title="Sweep rate" rate={s.sweep} sub={`${s.sweep.n} of ${s.sweep.of} matches`} plain />
-                <StatCard title="Split rate" rate={s.split} sub={`${s.split.n} of ${s.split.of} matches (1-1 after two sets)`} plain />
-              </div>
-              {match.edge && (
-                <p className="mt-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
-                  <span className={`font-semibold ${match.edge.edge >= 5 ? "text-over" : "text-warn"}`}>
-                    EDGE {match.edge.edge}% {match.edge.side}
-                  </span>{" "}
-                  at the bookmaker&apos;s {match.odds.totalLine}: the {match.edge.side === "OVER" ? "over" : "under"} hit {match.edge.hitRate}% of meetings, the odds give it {match.edge.implied}% (margin removed).
-                </p>
-              )}
-              <p className="mt-1 text-[11px] text-muted">Moving the line works out every O/U figure on this sheet again. Average {s.avgPoints ?? "–"} points.</p>
-            </Section>
-
-            <Section title="Rolling windows">
-              <Windows h2h={h2h} line={line} />
-              <p className="mt-1 text-[11px] text-muted">Most recent meetings first.</p>
-            </Section>
-
-            <Section title="Spread adjuster">
-              <SpreadAdjuster h2h={h2h} a={a} b={b} side={spreadSide} setSide={setSpreadSide} spread={spread} setSpread={setSpread} />
-            </Section>
-
-            <Section title="Correct score predictor">
-              <CorrectScores h2h={h2h} a={a} b={b} />
-            </Section>
-
-            <Section title="Moneyline analysis">
-              <Moneyline h2h={h2h} match={match} a={a} b={b} />
-            </Section>
-
-            <Section title="Match history">
-              <ul className="flex flex-col gap-2">
-                {h2h.slice(0, historyShown).map((m) => (
-                  <HistoryItem key={m.id} m={m} a={a} b={b} line={line} timezone={settings.timezone} />
-                ))}
-              </ul>
-              {h2h.length > historyShown && (
-                <button className="btn-ghost mt-2 w-full" onClick={() => setHistoryShown((n) => n + HISTORY_PAGE)}>
-                  Show more ({h2h.length - historyShown} older)
-                </button>
-              )}
-            </Section>
+        {detail && all.length > 0 && (
+          <div className="mt-3 grid grid-cols-3 rounded-lg border border-line bg-panel p-0.5 text-xs" role="radiogroup" aria-label="Meetings to count">
+            {PERIODS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={period === p.id}
+                onClick={() => setPeriod(p.id)}
+                className={`rounded-md px-2 py-1.5 transition-colors ${period === p.id ? "bg-panel-2 font-semibold text-text shadow" : "text-muted hover:text-text"}`}
+              >
+                {p.label(year)} <span className="tabular text-muted">({counts[p.id]})</span>
+              </button>
+            ))}
           </div>
         )}
+      </div>
+
+      <AddAlarm match={match} h2h={h2h} line={line} />
+
+      {error && <p className="mt-4 rounded-lg bg-under/10 px-3 py-2 text-sm text-under">{error}</p>}
+      {!detail && !error && <SheetSkeleton />}
+      {detail && all.length === 0 && <p className="card mt-4 px-4 py-8 text-center text-sm text-muted">These two haven&apos;t met in the stored history yet.</p>}
+      {detail && all.length > 0 && h2h.length === 0 && (
+        <p className="card mt-4 px-4 py-8 text-center text-sm text-muted">No meetings {period === "year" ? `in ${year}` : "in the last 6 months"} - pick All time.</p>
+      )}
+
+      {detail && h2h.length > 0 && (
+        <div className="mt-4 flex flex-col gap-5">
+          <Section title="Head-to-head">
+            <div className="card p-4">
+              <p className="text-center text-4xl font-bold tabular">
+                <span className="text-over">{s.aWins}</span> <span className="text-muted">–</span> <span className="text-under">{s.bWins}</span>
+              </p>
+              <p className="text-center text-[11px] text-muted">
+                {a} – {b}
+              </p>
+              <Toggle a={a} b={b} value={winSide} onChange={setWinSide} />
+              <div className="mt-3 flex items-center justify-between text-sm">
+                <span className="text-muted">Win rate — {winSide === "a" ? a : b}</span>
+                <Ring pct={s.matches ? Math.round(((winSide === "a" ? s.aWins : s.bWins) / s.matches) * 100) : null} />
+              </div>
+              <dl className="mt-3 divide-y divide-line text-sm">
+                <Row label="Total matches" value={String(s.matches)} />
+                <Row label="Last played" value={s.lastTime ? DateTime.fromISO(s.lastTime).setZone(tz).toFormat("dd.MM.yyyy") : "–"} />
+                <Row label="Last match points" value={s.lastPoints === null ? "–" : String(s.lastPoints)} tone="text-warn" />
+              </dl>
+            </div>
+          </Section>
+
+          <Section title={`Key stats — ${period === "all" ? "all meetings" : period === "year" ? `${year} meetings` : "last 6 months"}`}>
+            <div className="card p-3">
+              <div className="flex items-center gap-2">
+                <span className="w-16 shrink-0">
+                  <span className="label">Line</span>
+                  <span className="block text-2xl font-semibold tabular">{line}</span>
+                </span>
+                <IconButton label="Line down 1" disabled={line <= LINE_MIN} onClick={() => setLineClamped(line - 1)}>
+                  <Minus className="h-3.5 w-3.5" />
+                </IconButton>
+                <input
+                  type="range"
+                  min={LINE_MIN}
+                  max={LINE_MAX}
+                  step={1}
+                  value={line}
+                  onChange={(e) => setLineClamped(Number(e.target.value))}
+                  className="min-w-0 flex-1 accent-amber-400"
+                  aria-label="Total points line"
+                />
+                <IconButton label="Line up 1" disabled={line >= LINE_MAX} onClick={() => setLineClamped(line + 1)}>
+                  <Plus className="h-3.5 w-3.5" />
+                </IconButton>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+                <span className="tabular">
+                  {LINE_MIN} – {LINE_MAX}
+                </span>
+                <span className="flex gap-3">
+                  {line !== DEFAULT_LINE && (
+                    <button className="text-accent hover:underline" onClick={() => setLine(DEFAULT_LINE)}>
+                      Reset to {DEFAULT_LINE}
+                    </button>
+                  )}
+                  {match.odds.totalLine !== null && line !== match.odds.totalLine && (
+                    <button className="text-accent hover:underline" onClick={() => setLineClamped(match.odds.totalLine!)}>
+                      Bookmaker&apos;s line ({match.odds.totalLine})
+                    </button>
+                  )}
+                </span>
+              </div>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <StatCard title={`O/U ${line}`} rate={s.over} sub={`${s.over.n} over · ${s.over.of - s.over.n} under`} />
+              <StatCard title="O18.5 first set" rate={s.firstSetOver} sub={`${s.firstSetOver.n} over · ${s.firstSetOver.of - s.firstSetOver.n} under`} />
+              <StatCard title="Sweep rate" rate={s.sweep} sub={`${s.sweep.n} of ${s.sweep.of} matches`} plain />
+              <StatCard title="Split rate" rate={s.split} sub={`${s.split.n} of ${s.split.of} matches (1-1 after two sets)`} plain />
+            </div>
+            {periodEdge && (
+              <p className="mt-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
+                <span className={`font-semibold ${periodEdge.edge >= 5 ? "text-over" : "text-warn"}`}>
+                  EDGE {periodEdge.edge}% {periodEdge.side}
+                </span>{" "}
+                at the bookmaker&apos;s {match.odds.totalLine}: the {periodEdge.side === "OVER" ? "over" : "under"} hit {periodEdge.hitRate}% of these meetings, the odds give it {periodEdge.implied}% (margin removed).
+              </p>
+            )}
+            <p className="mt-1 text-[11px] text-muted">Moving the line works out every O/U figure on this sheet again. Average {s.avgPoints ?? "–"} points.</p>
+          </Section>
+
+          <Section title="Rolling windows">
+            <Windows h2h={h2h} line={line} />
+            <p className="mt-1 text-[11px] text-muted">Most recent meetings first.</p>
+          </Section>
+
+          <Section title="Spread adjuster">
+            <SpreadAdjuster h2h={h2h} a={a} b={b} side={spreadSide} setSide={setSpreadSide} spread={spread} setSpread={setSpread} />
+          </Section>
+
+          <Section title="Correct score predictor">
+            <CorrectScores h2h={h2h} a={a} b={b} />
+          </Section>
+
+          <Section title="Moneyline analysis">
+            <Moneyline h2h={h2h} match={match} a={a} b={b} />
+          </Section>
+
+          <Section title="Match history">
+            <ul className="flex flex-col gap-2">
+              {h2h.slice(0, historyShown).map((m) => (
+                <HistoryItem key={m.id} m={m} a={a} b={b} line={line} timezone={tz} />
+              ))}
+            </ul>
+            {h2h.length > historyShown && (
+              <button className="btn-ghost mt-2 w-full" onClick={() => setHistoryShown((n) => n + HISTORY_PAGE)}>
+                Show more ({h2h.length - historyShown} older)
+              </button>
+            )}
+          </Section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Grey shapes in the sheet's layout while the head-to-head loads. */
+function SheetSkeleton() {
+  const block = "animate-pulse rounded-xl bg-panel motion-reduce:animate-none";
+  return (
+    <div className="mt-4 flex flex-col gap-3" aria-label="Loading the head-to-head" role="status">
+      <div className={`${block} h-40`} />
+      <div className={`${block} h-16`} />
+      <div className="grid grid-cols-2 gap-2">
+        <div className={`${block} h-24`} />
+        <div className={`${block} h-24`} />
+        <div className={`${block} h-24`} />
+        <div className={`${block} h-24`} />
       </div>
     </div>
   );
@@ -535,7 +682,7 @@ function AddAlarm({ match, h2h, line }: { match: TtMatch; h2h: H2HMatch[]; line:
       </button>
       {state.done && <p className="mt-1 text-center text-[11px] text-over">{state.done}</p>}
       {state.error && <p className="mt-1 text-center text-[11px] text-under">{state.error}</p>}
-      {!state.done && !state.error && <p className="mt-1 text-center text-[11px] text-muted">Uses the O/U at the line below as the pick (a personal play).</p>}
+      {!state.done && !state.error && <p className="mt-1 text-center text-[11px] text-muted">Uses the O/U at the line and period below as the pick (a personal play).</p>}
     </div>
   );
 }

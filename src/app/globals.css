@@ -64,3 +64,17 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 @utility chip {
   @apply inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold;
 }
+
+/* H2H match sheet: the content slides sideways between games, and fades up when the sheet opens. */
+@keyframes sheet-from-right {
+  from { opacity: 0; transform: translateX(28px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sheet-from-left {
+  from { opacity: 0; transform: translateX(-28px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sheet-fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
