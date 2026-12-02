@@ -5,7 +5,7 @@ import { listUpcoming, type TtMatch } from "@/lib/tt/queries";
 import { syncStatus, type SyncStatus } from "@/lib/tt/sync";
 import { H2HPage } from "@/components/tt/H2HPage";
 
-export const metadata = { title: "H2H - TT Alarms" };
+export const metadata = { title: "Matchups - TT Alarms" };
 
 export default async function Page() {
   await connection();

@@ -27,7 +27,9 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
   const [league, setLeague] = useState<string>("ALL");
   const [open, setOpen] = useState<number | null>(null);
   // Table (the default) or compact cards; remembered on this device.
-  const view = useSyncExternalStore(subscribeView, readView, () => "table" as const);
+  const view = useSyncExternalStore(viewStore.subscribe, viewStore.read, () => viewStore.fallback);
+  // Minimum meetings; remembered on this device.
+  const min = useSyncExternalStore(minStore.subscribe, minStore.read, () => minStore.fallback);
 
   const reload = useCallback(async () => {
     try {
@@ -51,7 +53,8 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
     };
   }, [reload, poll.dashboard]);
 
-  const shown = useMemo(() => (league === "ALL" ? matches : matches.filter((m) => m.league === league)), [matches, league]);
+  const inLeague = useMemo(() => (league === "ALL" ? matches : matches.filter((m) => m.league === league)), [matches, league]);
+  const shown = useMemo(() => inLeague.filter((m) => m.summary.matches >= Number(min)), [inLeague, min]);
   const index = open === null ? -1 : shown.findIndex((m) => m.id === open);
 
   return (
@@ -59,7 +62,7 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-            <Swords className="h-5 w-5 text-accent" /> H2H
+            <Swords className="h-5 w-5 text-accent" /> Matchups
           </h1>
           <p className="text-sm text-muted">
             Upcoming TT Cup, TT Elite and Czech Liga Pro matches with the players&apos; head-to-head · times in {settings.timezone} · click a match for the full stats
@@ -71,6 +74,16 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
             value={league}
             options={[{ id: "ALL", label: "All" }, ...COMPETITIONS.map((c) => ({ id: c, label: c }))]}
             onChange={setLeague}
+          />
+          <Segmented
+            label="Minimum meetings"
+            value={min}
+            options={[
+              { id: "0", label: "Any H2H" },
+              { id: "10", label: "10+ games" },
+              { id: "20", label: "20+ games" },
+            ]}
+            onChange={(v) => minStore.set(v as typeof min)}
           />
           <div className="flex rounded-lg border border-line bg-panel p-0.5 text-xs" role="radiogroup" aria-label="Show as">
             {(
@@ -84,7 +97,7 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
                 type="button"
                 role="radio"
                 aria-checked={view === v}
-                onClick={() => chooseView(v)}
+                onClick={() => viewStore.set(v)}
                 className={`flex items-center gap-1 rounded-md px-2.5 py-1 ${view === v ? "bg-panel-2 font-semibold text-text" : "text-muted hover:text-text"}`}
               >
                 <Icon className="h-3.5 w-3.5" /> {label}
@@ -98,7 +111,18 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
 
       {shown.length === 0 ? (
         <p className="card px-4 py-12 text-center text-sm text-muted">
-          {status?.configured ? "No upcoming matches in the next 12 hours yet - they appear as BetsAPI lists them." : "No matches yet."}
+          {inLeague.length > 0 ? (
+            <>
+              None of the {inLeague.length} upcoming matches have {min}+ meetings yet.{" "}
+              <button type="button" className="text-accent hover:underline" onClick={() => minStore.set("0")}>
+                Show all
+              </button>
+            </>
+          ) : status?.configured ? (
+            "No upcoming matches in the next 12 hours yet - they appear as BetsAPI lists them."
+          ) : (
+            "No matches yet."
+          )}
         </p>
       ) : view === "cards" ? (
         <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
@@ -159,39 +183,48 @@ function SyncNote({ status }: { status: SyncStatus | null }) {
   );
 }
 
-const VIEW_KEY = "tt-h2h-view";
-type View = "table" | "cards";
-const viewListeners = new Set<() => void>();
-let viewFallback: View = "table";
-
-/** The chosen view, remembered on this device (falls back to memory when storage is blocked). */
-function readView(): View {
-  try {
-    return window.localStorage.getItem(VIEW_KEY) === "cards" ? "cards" : "table";
-  } catch {
-    return viewFallback;
-  }
-}
-
-function subscribeView(listener: () => void) {
-  viewListeners.add(listener);
-  const onStorage = (e: StorageEvent) => e.key === VIEW_KEY && listener();
-  window.addEventListener("storage", onStorage);
-  return () => {
-    viewListeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
+/**
+ * A choice remembered on this device (localStorage, else memory when storage
+ * is blocked), read with useSyncExternalStore so the server render and the
+ * first client render agree.
+ */
+function stored<T extends string>(key: string, allowed: readonly T[], fallback: T) {
+  const listeners = new Set<() => void>();
+  let memory = fallback;
+  return {
+    read(): T {
+      try {
+        const v = window.localStorage.getItem(key);
+        return (allowed as readonly string[]).includes(v ?? "") ? (v as T) : fallback;
+      } catch {
+        return memory;
+      }
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      const onStorage = (e: StorageEvent) => e.key === key && listener();
+      window.addEventListener("storage", onStorage);
+      return () => {
+        listeners.delete(listener);
+        window.removeEventListener("storage", onStorage);
+      };
+    },
+    set(v: T) {
+      memory = v;
+      try {
+        window.localStorage.setItem(key, v);
+      } catch {
+        /* kept in memory instead */
+      }
+      listeners.forEach((l) => l());
+    },
+    fallback,
   };
 }
 
-function chooseView(v: View) {
-  viewFallback = v;
-  try {
-    window.localStorage.setItem(VIEW_KEY, v);
-  } catch {
-    /* kept in memory instead */
-  }
-  viewListeners.forEach((l) => l());
-}
+const viewStore = stored("tt-h2h-view", ["table", "cards"] as const, "table");
+/** Only matches whose players have met at least this often ("0" = any). */
+const minStore = stored("tt-h2h-min", ["0", "10", "20"] as const, "0");
 
 /**
  * "51%". Only the O/U % is coloured (green at 55%+, red at 45% or less, amber

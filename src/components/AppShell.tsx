@@ -14,7 +14,7 @@ import { BasketballIcon } from "./nba/BasketballIcon";
 
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/h2h", label: "H2H", icon: Swords },
+  { href: "/h2h", label: "Matchups", icon: Swords },
   { href: "/upload", label: "Upload", icon: Upload },
   { href: "/profit", label: "Profit", icon: TrendingUp },
   { href: "/nba", label: "NBA", icon: BasketballIcon },
