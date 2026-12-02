@@ -30,7 +30,7 @@ export function TailProfilePage({ initial, nba = null }: { initial: TailProfile;
   const tz = settings.timezone;
   // Only tail bot (or personal) plays: saved to your account, so it's the same on every device.
   const only = settings.tailPlayType;
-  const upcoming = only ? profile.upcoming.filter((m) => m.playType === only) : profile.upcoming;
+  const upcoming = only ? profile.upcoming.filter((m) => m.playType === only && !m.reflexPong) : profile.upcoming;
   const notCopied = upcoming.filter((m) => !m.copied);
 
   const copy = async (ids: string[] | null, busyKey = ids?.[0] ?? "all") => {

@@ -213,6 +213,7 @@ export async function updateMatch(prisma: PrismaClient, userId: string, id: stri
         ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
         ...(playType !== existing.playType ? { playType } : {}),
+        ...(input.reflexPong !== undefined ? { reflexPong: input.reflexPong } : {}),
         ...(Object.keys(statsUpdate).length
           ? { statistics: { upsert: { create: statsUpdate, update: statsUpdate } } }
           : {}),

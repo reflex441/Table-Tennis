@@ -118,6 +118,8 @@ export const updateMatchSchema = z
     notes: optionalText(500).optional(),
     reminderMinutes: reminderMinutesSchema.optional(),
     playType: playTypeSchema.optional(),
+    /** Label it a Reflex Pong play (or not). */
+    reflexPong: z.boolean().optional(),
   })
   .and(statisticsSchema.partial());
 
@@ -150,6 +152,8 @@ export const pastBetSchema = z.object({
   startsAt: isoDate,
   timezone: z.string().trim().min(1).max(64),
   playType: playTypeSchema,
+  /** Label it a Reflex Pong play. */
+  reflexPong: z.boolean().optional(),
   selection: z.enum(SELECTIONS).nullish().transform((v) => v ?? null),
   pointsLine: z.number().min(-500).max(500).nullish().transform((v) => v ?? null),
   stake: z.number().positive("Units must be more than 0").max(1000, "At most 1000 units"),

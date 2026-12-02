@@ -472,6 +472,12 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     const personal = await getLeaderboard(prisma, { currentUserId: cat, minBets: 1, playType: "PERSONAL" });
     expect(personal.me).toMatchObject({ bets: 1, lost: 1, profit: -0.5, staked: 0.5 });
     expect(personal.byProfit.map((r) => r.name)).toEqual(["Ann", "Cat"]);
+
+    // Reflex Pong plays are their own section: counted in All, not in the Bot tab.
+    await prisma.match.updateMany({ where: { userId: cat, player1: "Split" }, data: { reflexPong: true } });
+    const botNow = await getLeaderboard(prisma, { currentUserId: cat, minBets: 1, playType: "BOT" });
+    expect(botNow.me).toMatchObject({ bets: 2, profit: 100 });
+    expect((await getLeaderboard(prisma, { currentUserId: cat, minBets: 1 })).me).toMatchObject({ bets: 3, profit: 100.5 });
   });
 
   it("password reset keys: made by the owner for one account, work once and sign it out everywhere", async () => {
@@ -1013,6 +1019,26 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     // Same match twice, or a match that hasn't happened yet, is refused.
     await expect(createPastBet(prisma, userId, { ...base, player1: "Warpas B.", startsAt: "2030-09-20T06:55:00Z", stake: 1, odds: 1.8, result: "WON" }, now)).rejects.toMatchObject({ status: 409 });
     await expect(createPastBet(prisma, userId, { ...base, player1: "Later L.", startsAt: "2030-09-21T13:00:00Z", stake: 1, odds: 1.8, result: "WON" }, now)).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("any play can be labelled Reflex Pong by hand: past bets, edits, and the profit rows carry it", async () => {
+    const now = new Date("2030-09-21T12:00:00Z");
+    const base = { player2: "Krcil F.", competition: "TT Elite", timezone: "Australia/Sydney", playType: "BOT" as const, selection: "OVER" as const, pointsLine: 74.5 };
+    const rp = await createPastBet(prisma, userId, { ...base, player1: "Reflex R.", startsAt: "2030-09-20T06:55:00Z", stake: 1, odds: 1.85, result: "WON", reflexPong: true }, now);
+    const plain = await createPastBet(prisma, userId, { ...base, player1: "Plain P.", startsAt: "2030-09-20T08:00:00Z", stake: 1, odds: 1.85, result: "LOST" }, now);
+    let rows = await listBetRows(prisma, userId);
+    expect(rows.find((r) => r.matchId === rp.matchId)?.reflexPong).toBe(true);
+    expect(rows.find((r) => r.matchId === plain.matchId)?.reflexPong).toBe(false);
+    // Switched on and off from the match's page.
+    await updateMatch(prisma, userId, plain.matchId, { reflexPong: true }, now);
+    await updateMatch(prisma, userId, rp.matchId, { reflexPong: false }, now);
+    rows = await listBetRows(prisma, userId);
+    expect(rows.filter((r) => r.reflexPong).map((r) => r.matchId)).toEqual([plain.matchId]);
+    // Their own section: never in Bot or Personal.
+    expect((await listBetRows(prisma, userId, { playType: "BOT" })).map((r) => r.matchId)).toEqual([rp.matchId]);
+    // A past bet added to a match you already have can label it, never unlabel it.
+    await createPastBet(prisma, userId, { ...base, player1: "Reflex R.", startsAt: "2030-09-20T06:55:00Z", selection: "SWEEP", playType: "PERSONAL", pointsLine: null, stake: 0.5, odds: 3.5, result: "LOST", reflexPong: true }, now);
+    expect((await listBetRows(prisma, userId)).filter((r) => r.matchId === rp.matchId).every((r) => r.reflexPong)).toBe(true);
   });
 
   it("split bets: each pick can be a bot or a personal play", async () => {

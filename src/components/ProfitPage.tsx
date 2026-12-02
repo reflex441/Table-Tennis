@@ -29,7 +29,9 @@ import { PlayerProfit, type PlayerKind } from "./PlayerProfit";
 import { rowIsFor } from "@/lib/bets/by-player";
 
 type Period = "7d" | "30d" | "90d" | "all";
-type TypeFilter = "ALL" | "BOT" | "PERSONAL";
+type TypeFilter = "ALL" | "BOT" | "PERSONAL" | "REFLEX";
+/** Which section a bet is in: Reflex Pong plays are their own, never Bot or Personal. */
+const section = (r: BetRowWithMatch): Exclude<TypeFilter, "ALL"> => (r.reflexPong ? "REFLEX" : r.playType);
 type PickFilter = "ALL" | Selection;
 type SortKey = "date" | "profit" | "stake" | "odds";
 
@@ -95,13 +97,16 @@ export function ProfitPage({ initial: fromServer, title = "Profit", readOnly = f
     () => (period.fromDay === null ? sized : sized.filter((r) => dayKey(r.startsAt, tz) >= period.fromDay!)),
     [sized, period.fromDay, tz],
   );
-  const playOk = useCallback((r: BetRowWithMatch) => type === "ALL" || r.playType === type, [type]);
+  const playOk = useCallback((r: BetRowWithMatch) => type === "ALL" || section(r) === type, [type]);
   // Previous matchups of the players (from the O/U record).
   const muOk = useCallback((r: BetRowWithMatch) => mu === "ALL" || matchupBucket(r.matchups) === mu, [mu]);
   const typeOk = useCallback((r: BetRowWithMatch) => playOk(r) && muOk(r), [playOk, muOk]);
   const pickOk = useCallback((r: BetRowWithMatch) => pick === "ALL" || r.selection === pick, [pick]);
-  const bot = useMemo(() => summarize(inPeriod.filter((r) => r.playType === "BOT" && pickOk(r) && muOk(r))), [inPeriod, pickOk, muOk]);
-  const personal = useMemo(() => summarize(inPeriod.filter((r) => r.playType === "PERSONAL" && pickOk(r) && muOk(r))), [inPeriod, pickOk, muOk]);
+  const bot = useMemo(() => summarize(inPeriod.filter((r) => section(r) === "BOT" && pickOk(r) && muOk(r))), [inPeriod, pickOk, muOk]);
+  const personal = useMemo(() => summarize(inPeriod.filter((r) => section(r) === "PERSONAL" && pickOk(r) && muOk(r))), [inPeriod, pickOk, muOk]);
+  // Reflex Pong plays (the app's own picks): a section of their own, not in Bot or Personal.
+  const reflexRows = useMemo(() => inPeriod.filter((r) => section(r) === "REFLEX" && pickOk(r) && muOk(r)), [inPeriod, pickOk, muOk]);
+  const reflex = useMemo(() => summarize(reflexRows), [reflexRows]);
   // Profit by how many times the players have met before.
   const matchups = useMemo(
     () => MATCHUP_BUCKETS.map((b) => ({ b, summary: summarize(inPeriod.filter((r) => playOk(r) && pickOk(r) && matchupBucket(r.matchups) === b)) })),
@@ -135,7 +140,7 @@ export function ProfitPage({ initial: fromServer, title = "Profit", readOnly = f
     return perPick.map((p) => ({ pick: p.sel, points: cumulativeSeries(p.days, from, to < from ? from : to) }));
   }, [sized, typeOk, today, period.fromDay, tz]);
   const scope = [
-    type === "ALL" ? "all plays" : type === "BOT" ? "bot plays" : "personal plays",
+    type === "ALL" ? "all plays" : type === "BOT" ? "bot plays" : type === "REFLEX" ? "Reflex Pong plays" : "personal plays",
     pick === "ALL" ? null : `${SELECTION_LABEL[pick]} picks`,
     mu === "ALL" ? null : `${MATCHUP_LABEL[mu]} matchups`,
   ]
@@ -191,7 +196,7 @@ export function ProfitPage({ initial: fromServer, title = "Profit", readOnly = f
             )
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap gap-2">
           <Segmented
             label="Period"
             value={period.id}
@@ -210,6 +215,7 @@ export function ProfitPage({ initial: fromServer, title = "Profit", readOnly = f
               { id: "ALL", label: "All" },
               { id: "BOT", label: "Bot" },
               { id: "PERSONAL", label: "Personal" },
+              { id: "REFLEX", label: "Reflex Pong" },
             ]}
             onChange={(id) => setType(id as TypeFilter)}
           />
@@ -250,7 +256,7 @@ export function ProfitPage({ initial: fromServer, title = "Profit", readOnly = f
         </p>
       )}
 
-      <section className="grid gap-3 sm:grid-cols-2">
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <PlayTypeCard title="Bot plays" icon={<Bot className="h-4 w-4" />} summary={bot} leading={leader === "BOT"} active={type === "BOT"} onSelect={() => setType(type === "BOT" ? "ALL" : "BOT")} />
         <PlayTypeCard
           title="Personal plays"
@@ -260,11 +266,12 @@ export function ProfitPage({ initial: fromServer, title = "Profit", readOnly = f
           active={type === "PERSONAL"}
           onSelect={() => setType(type === "PERSONAL" ? "ALL" : "PERSONAL")}
         />
+        <ReflexPongCard rows={reflexRows} summary={reflex} active={type === "REFLEX"} onSelect={() => setType(type === "REFLEX" ? "ALL" : "REFLEX")} />
       </section>
 
       <section>
         <h2 className="mb-2 text-sm font-semibold">
-          Picks <span className="font-normal text-muted">· how each pick is doing{type === "ALL" ? "" : ` (${type === "BOT" ? "bot" : "personal"} plays)`}</span>
+          Picks <span className="font-normal text-muted">· how each pick is doing{type === "ALL" ? "" : ` (${type === "BOT" ? "bot" : type === "REFLEX" ? "Reflex Pong" : "personal"} plays)`}</span>
         </h2>
         <div className="grid gap-3 sm:grid-cols-3">
           {picks.filter(({ sel, summary }) => summary.bets > 0 || isMainPick(sel) || pick === sel).map(({ sel, summary }) => (
@@ -313,7 +320,7 @@ export function ProfitPage({ initial: fromServer, title = "Profit", readOnly = f
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">
               Running profit
-              <span className="font-normal text-muted"> · {chartMode === "picks" ? `by pick${type === "ALL" ? "" : ` · ${type === "BOT" ? "bot" : "personal"} plays`}` : scope}</span>
+              <span className="font-normal text-muted"> · {chartMode === "picks" ? `by pick${type === "ALL" ? "" : ` · ${type === "BOT" ? "bot" : type === "REFLEX" ? "Reflex Pong" : "personal"} plays`}` : scope}</span>
             </h2>
             <span className="flex items-center gap-2">
               <span className="text-xs text-muted">{period.fromDay ? `last ${PERIODS.find((x) => x.id === period.id)!.days} days` : "all time"}</span>
@@ -445,7 +452,9 @@ export function ProfitPage({ initial: fromServer, title = "Profit", readOnly = f
                       </span>
                     </td>
                     <td className="px-3 py-1.5">
-                      {readOnly ? (
+                      {r.reflexPong ? (
+                        <PlayTypeChip playType={r.playType} reflexPong />
+                      ) : readOnly ? (
                         <PlayTypeChip playType={r.playType} />
                       ) : (
                         <button
@@ -486,6 +495,66 @@ function Stat({ label, value, sub, tone }: { label: string; value: string; sub?:
   );
 }
 
+/**
+ * Reflex Pong tracker: profit, ROI and win rate of the plays labelled Reflex
+ * Pong (the app's own picks), the running total bet by bet and the last 10
+ * results. A section of their own: not counted in Bot or Personal.
+ */
+function ReflexPongCard({ rows, summary, active, onSelect }: { rows: BetRowWithMatch[]; summary: ProfitSummary; active: boolean; onSelect: () => void }) {
+  const settled = [...rows].filter((r) => r.result !== "PENDING" && r.profit !== null).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const points: number[] = [0];
+  for (const r of settled) points.push(Math.round((points[points.length - 1] + r.profit!) * 100) / 100);
+  const run = points[points.length - 1];
+  const lo = Math.min(...points);
+  const hi = Math.max(...points);
+  const span = hi - lo || 1;
+  const x = (i: number) => (points.length > 1 ? (i / (points.length - 1)) * 100 : 0);
+  const y = (v: number) => 28 - ((v - lo) / span) * 26;
+  const up = run >= 0;
+  const last = settled.slice(-10).reverse();
+  return (
+    <button
+      onClick={onSelect}
+      aria-pressed={active}
+      className={`card flex h-full flex-col border-amber-400/40 bg-amber-400/[.05] p-3 text-left transition-colors hover:border-amber-400/70 ${active ? "ring-2 ring-amber-400" : ""}`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-amber-200">
+          <Swords className="h-4 w-4" /> Reflex Pong
+        </h2>
+        <span className="chip bg-amber-400/20 text-[10px] font-semibold text-amber-200">TRACKER</span>
+      </div>
+      <div className="mt-2">
+        <ProfitAmount units={summary.profit} money={summary.profitMoney} size="lg" />
+      </div>
+      <SummaryStats summary={summary} />
+      {settled.length >= 2 ? (
+        <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="mt-2 h-10 w-full" role="img" aria-label={`Running profit over ${settled.length} settled Reflex Pong plays`}>
+          {lo < 0 && hi > 0 && <line x1="0" x2="100" y1={y(0)} y2={y(0)} className="stroke-line" strokeWidth="0.6" strokeDasharray="2 2" vectorEffect="non-scaling-stroke" />}
+          <polyline points={points.map((v, i) => `${x(i)},${y(v)}`).join(" ")} fill="none" className={up ? "stroke-over" : "stroke-under"} strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+        </svg>
+      ) : null}
+      {last.length > 0 && (
+        <p className="mt-1 flex items-center gap-1 text-[11px] text-muted">
+          Last {last.length}:
+          {last.map((r) => (
+            <span
+              key={r.id}
+              title={`${r.player1} vs ${r.player2}: ${r.result.toLowerCase()}`}
+              className={`inline-block h-2.5 w-2.5 rounded-full ${r.result === "WON" ? "bg-over" : r.result === "LOST" ? "bg-under" : "bg-line"}`}
+            />
+          ))}
+        </p>
+      )}
+      <p className="mt-1 text-[11px] text-muted">
+        {summary.bets
+          ? `${summary.bets} bets · ${summary.pending} pending${summary.avgOdds ? ` · avg odds ${summary.avgOdds.toFixed(2)}` : ""}`
+          : "None yet: add a bot play from Matchups, or tick Reflex Pong on any match."}
+      </p>
+    </button>
+  );
+}
+
 function PlayTypeCard({
   title,
   icon,
@@ -502,7 +571,7 @@ function PlayTypeCard({
   onSelect: () => void;
 }) {
   return (
-    <button onClick={onSelect} aria-pressed={active} className={`card p-3 text-left transition-colors hover:border-muted/40 ${active ? "ring-2 ring-accent" : ""}`}>
+    <button onClick={onSelect} aria-pressed={active} className={`card flex h-full flex-col p-3 text-left transition-colors hover:border-muted/40 ${active ? "ring-2 ring-accent" : ""}`}>
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-sm font-semibold">
           {icon} {title}
@@ -539,8 +608,8 @@ function SortHeader({ label, k, sort, onSort, right }: { label: string; k: SortK
 /** Stats of the day picked on the calendar: totals, Bot vs Personal and each pick. */
 function DayStats({ day, rows, onClose }: { day: string; rows: BetRowWithMatch[]; onClose: () => void }) {
   const all = summarize(rows);
-  const byType = (["BOT", "PERSONAL"] as const)
-    .map((t) => ({ label: t === "BOT" ? "Bot plays" : "Personal plays", summary: summarize(rows.filter((r) => r.playType === t)) }))
+  const byType = (["BOT", "PERSONAL", "REFLEX"] as const)
+    .map((t) => ({ label: t === "BOT" ? "Bot plays" : t === "PERSONAL" ? "Personal plays" : "Reflex Pong plays", summary: summarize(rows.filter((r) => section(r) === t)) }))
     .filter((g) => g.summary.bets > 0);
   const byPick = SELECTIONS.map((sel) => ({ label: SELECTION_LABEL[sel], summary: summarize(rows.filter((r) => r.selection === sel)) })).filter(
     (g) => g.summary.bets > 0,

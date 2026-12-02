@@ -184,7 +184,11 @@ export async function createPastBet(
   }
   const dedupeKey = matchDedupeKey(input.player1, input.player2, startsAt);
   const existing = await prisma.match.findUnique({ where: { userId_dedupeKey: { userId, dedupeKey } }, select: { id: true } });
-  if (existing) return { matchId: existing.id, combined: true, ...(await addPickToMatch(prisma, userId, existing.id, input, now)) };
+  if (existing) {
+    // Added to a match you already have: label it Reflex Pong when asked (never takes the label off).
+    if (input.reflexPong) await prisma.match.update({ where: { id: existing.id }, data: { reflexPong: true } });
+    return { matchId: existing.id, combined: true, ...(await addPickToMatch(prisma, userId, existing.id, input, now)) };
+  }
   const result = input.result as BetResult;
   // Several bets on this pick that settled differently: a split bet (one pick per result).
   const legs = input.legs?.map((l) => ({ selection: input.selection!, stake: round2(l.stake), odds: l.odds ?? null, result: l.result as BetResult, playType: null }));
@@ -199,6 +203,7 @@ export async function createPastBet(
       timezone: input.timezone,
       dedupeKey,
       playType: playTypeFor(input.selection, input.playType),
+      reflexPong: input.reflexPong ?? false,
       stakeUnits: totals?.stake ?? input.stake,
       odds: totals ? null : input.odds,
       statistics: { create: { selection: input.selection, pointsLine: input.pointsLine, ouStats: input.ouStats ?? null } },

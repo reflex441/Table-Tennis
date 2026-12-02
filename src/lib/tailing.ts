@@ -31,6 +31,8 @@ export interface TailMatch {
   competition: string | null;
   startsAt: string;
   playType: "BOT" | "PERSONAL";
+  /** A Reflex Pong play (its own section: not under Bot or Personal). */
+  reflexPong: boolean;
   /** Units of the play (e.g. 1.5 from a "1.5U OVER" badge). */
   stakeUnits: number;
   statistics: MatchStatisticsDTO;
@@ -109,6 +111,7 @@ export async function getTailProfile(prisma: PrismaClient, viewerId: string, now
       competition: m.competition,
       startsAt: m.startsAt.toISOString(),
       playType: m.playType as "BOT" | "PERSONAL",
+      reflexPong: m.reflexPong,
       stakeUnits: m.stakeUnits && m.stakeUnits > 0 ? m.stakeUnits : 1,
       statistics: {
         selection: m.statistics?.selection ?? null,

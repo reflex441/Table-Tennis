@@ -12,7 +12,7 @@ import { MatchEditor, type MatchFormValues } from "./MatchEditor";
 import { useSettings } from "./SettingsProvider";
 import { useNow } from "./useNow";
 import { useNotifications } from "./NotificationProvider";
-import { BetPanel, PlacedForm, PlayTypeChip } from "./BetBits";
+import { BetPanel, PlacedForm, PlayTypeChip, ReflexPongToggle } from "./BetBits";
 import { MatchNames } from "./MatchNames";
 import { ScreenshotViewer } from "./ScreenshotViewer";
 
@@ -69,6 +69,19 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
       setMatch(res.match);
     } catch (err) {
       notify("Update failed", err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const [savingRp, setSavingRp] = useState(false);
+  const setReflexPong = async (reflexPong: boolean) => {
+    setSavingRp(true);
+    try {
+      const res = await api<{ match: MatchDTO }>(`/api/matches/${match.id}`, { method: "PATCH", json: { reflexPong } });
+      setMatch(res.match);
+    } catch (err) {
+      notify("Update failed", err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingRp(false);
     }
   };
 
@@ -187,6 +200,8 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
       <div className="card flex flex-col gap-2 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Bet & profit</h2>
+          <div className="flex flex-wrap items-center gap-2">
+          <ReflexPongToggle value={match.reflexPong} disabled={savingRp} onChange={(v) => void setReflexPong(v)} />
           <div className="flex rounded-lg border border-line p-0.5 text-xs" role="radiogroup" aria-label="Play type">
             {(["BOT", "PERSONAL"] as const).map((t) => (
               <button
@@ -199,6 +214,7 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
                 {t === "BOT" ? "Bot play" : "Personal play"}
               </button>
             ))}
+          </div>
           </div>
         </div>
         <BetPanel match={match} onChange={setMatch} />

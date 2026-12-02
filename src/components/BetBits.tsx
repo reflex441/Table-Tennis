@@ -15,12 +15,30 @@ export { parseLegs, splitLegs, type LegDraft };
 
 type Result = "PENDING" | "WON" | "LOST" | "VOID";
 
+/** On / off: label a play a Reflex Pong play (the app's own picks). */
+export function ReflexPongToggle({ value, onChange, disabled = false }: { value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={value}
+      disabled={disabled}
+      title={value ? "A Reflex Pong play - click to take the label off" : "Label it a Reflex Pong play (the app's own picks)"}
+      onClick={() => onChange(!value)}
+      className={`chip shrink-0 gap-1 px-2 py-1 text-xs ring-1 transition-colors disabled:opacity-50 ${
+        value ? "bg-amber-400/20 font-semibold text-amber-200 ring-amber-400/50" : "bg-transparent text-muted ring-line hover:text-text"
+      }`}
+    >
+      <Swords className="h-3 w-3" /> Reflex Pong{value ? " ✓" : ""}
+    </button>
+  );
+}
+
 export function PlayTypeChip({ playType, reflexPong = false }: { playType: "BOT" | "PERSONAL"; reflexPong?: boolean }) {
   if (reflexPong)
     return (
       <span
         className="chip shrink-0 gap-1 bg-amber-400/20 font-semibold text-amber-200 ring-1 ring-amber-400/50"
-        title={`Reflex Pong play - a bot play from the Matchups page (counts as a ${playType === "BOT" ? "bot" : "personal"} play in Profit)`}
+        title={`Reflex Pong play - the app's own picks: its own section in Profit, not counted in Bot or Personal (${playType === "BOT" ? "an over / under" : "a sweep or other pick"})`}
       >
         <Swords className="h-3 w-3" /> REFLEX PONG
       </span>

@@ -8,6 +8,7 @@ import { fromLocalInputValue, toLocalInputValue } from "@/lib/format";
 import type { Selection } from "@/lib/selection";
 import { DateTimeInput } from "./DateTimeInput";
 import { LeagueSelect } from "./LeagueSelect";
+import { ReflexPongToggle } from "./BetBits";
 
 export interface MatchFormValues {
   player1: string;
@@ -22,6 +23,8 @@ export interface MatchFormValues {
   ouStats: string | null;
   ouHitRate: number | null;
   edge: number | null;
+  /** Labelled a Reflex Pong play. */
+  reflexPong: boolean;
 }
 
 type Errors = Partial<Record<keyof MatchFormValues, string>>;
@@ -59,6 +62,7 @@ export function MatchEditor({
   const [ouStats, setOuStats] = useState(initial?.statistics.ouStats ?? "");
   const [ouHitRate, setOuHitRate] = useState(initial?.statistics.ouHitRate?.toString() ?? "");
   const [edge, setEdge] = useState(initial?.statistics.edge?.toString() ?? "");
+  const [reflexPong, setReflexPong] = useState(initial?.reflexPong ?? false);
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -95,6 +99,7 @@ export function MatchEditor({
         ouStats: ouStats.trim() || null,
         ouHitRate: hr as number | null,
         edge: ed as number | null,
+        reflexPong,
       });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
@@ -145,6 +150,10 @@ export function MatchEditor({
         <F label="EDGE %" error={errors.edge}>
           <input className="input" inputMode="decimal" value={edge} onChange={(e) => setEdge(e.target.value)} />
         </F>
+      </div>
+      <div className="flex items-center gap-2">
+        <ReflexPongToggle value={reflexPong} onChange={setReflexPong} />
+        <span className="text-[11px] text-muted">Label it one of the app&apos;s own picks.</span>
       </div>
       <div>
         <span className="label">Reminder</span>
