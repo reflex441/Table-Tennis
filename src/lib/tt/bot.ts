@@ -266,3 +266,47 @@ export interface MatchForm {
   home: PlayerForm;
   away: PlayerForm;
 }
+
+// --- sweep bot plays ---
+
+/**
+ * Sweep bot plays: one player won 3-0 in 40%+ of 20+ meetings, and in 40%+ of
+ * the last 10 too. 0.5U, saved as a personal sweep (like every sweep).
+ */
+export const SWEEP_RULE = { minMeetings: 20, minRate: 40, recent: 10, minRecentRate: 40, units: 0.5 } as const;
+
+export interface SweepSide {
+  player: "home" | "away";
+  /** % of meetings he won 3-0. */
+  rate: number;
+  /** The same over the last 10. */
+  recentRate: number;
+}
+export interface SweepPlay extends SweepSide {
+  units: number;
+  meetings: number;
+}
+
+/** Each player's 3-0 rate over every meeting before `at` and over the last 10 (A = home). */
+export function sweepSides(matches: H2HMatch[], at: Date): { meetings: number; sides: SweepSide[] } {
+  const ms = matches.filter((m) => Date.parse(m.time) < at.getTime()).sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+  const recent = ms.slice(0, SWEEP_RULE.recent);
+  const rate = (xs: H2HMatch[], won: (m: H2HMatch) => boolean) => (xs.length ? Math.round((xs.filter(won).length / xs.length) * 100) : 0);
+  const home = (m: H2HMatch) => m.aSets === 3 && m.bSets === 0;
+  const away = (m: H2HMatch) => m.bSets === 3 && m.aSets === 0;
+  return {
+    meetings: ms.length,
+    sides: [
+      { player: "home", rate: rate(ms, home), recentRate: rate(recent, home) },
+      { player: "away", rate: rate(ms, away), recentRate: rate(recent, away) },
+    ],
+  };
+}
+
+/** The sweep bot play, or null. */
+export function sweepPlay(matches: H2HMatch[], at: Date): SweepPlay | null {
+  const { meetings, sides } = sweepSides(matches, at);
+  if (meetings < SWEEP_RULE.minMeetings) return null;
+  const ok = sides.filter((s) => s.rate >= SWEEP_RULE.minRate && s.recentRate >= SWEEP_RULE.minRecentRate).sort((a, b) => b.rate - a.rate);
+  return ok.length ? { ...ok[0], units: SWEEP_RULE.units, meetings } : null;
+}

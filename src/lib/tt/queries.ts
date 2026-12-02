@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { DEFAULT_LINE, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
-import { BOT_RULE, botPlay, clearFavourite, todayH2H, withToday, type BotPlay, type MatchForm, type PlayerForm } from "./bot";
+import { BOT_RULE, botPlay, clearFavourite, sweepPlay, todayH2H, withToday, type BotPlay, type MatchForm, type PlayerForm, type SweepPlay } from "./bot";
 
 /** The match list (H2H page) and one match's sheet, from the stored BetsAPI matches. */
 
@@ -27,6 +27,8 @@ export interface TtMatch {
   edge: EdgeResult | null;
   /** A bot play (see lib/tt/bot.ts): the pick, units, the checks behind it and the furthest line it holds at. */
   bot: BotPlay | null;
+  /** A sweep bot play: one player 3-0 in 40%+ of 20+ meetings and of the last 10. */
+  sweep: SweepPlay | null;
   /** Each player's games (any opponent) in the hours before this one. */
   form: MatchForm;
   /** The two players' meetings earlier today, and how many each won. */
@@ -163,6 +165,7 @@ async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): 
         summary,
         edge: edge(h2h, odds),
         bot: withToday(botPlay(h2h, r.time), favourite, today),
+        sweep: sweepPlay(h2h, r.time),
         form,
         today,
         favourite,

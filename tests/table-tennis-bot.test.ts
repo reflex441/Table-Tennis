@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOT_RULE, botHoldsAt, botLabel, botPlay, clearFavourite, closestSide, limitText, todayH2H, withToday } from "@/lib/tt/bot";
+import { BOT_RULE, botHoldsAt, botLabel, botPlay, clearFavourite, closestSide, limitText, sweepPlay, sweepSides, todayH2H, withToday } from "@/lib/tt/bot";
 import type { H2HMatch } from "@/lib/tt/h2h";
 import { statsLine } from "@/lib/alarms/notification-content";
 
@@ -84,6 +84,32 @@ describe("bot plays", () => {
     expect(botPlay(later, AT)).toBeNull();
     const noPoints = series(30, () => overish).map((m) => ({ ...m, aPoints: [], bPoints: [] }));
     expect(botPlay(noPoints, AT)).toBeNull();
+  });
+});
+
+describe("sweep bot plays", () => {
+  /** Home won 3-0. */
+  const homeSweep = (d: number) => meeting(d, 3, 0, [11, 11, 11], [5, 6, 7]);
+  /** Away won 3-0. */
+  const awaySweep = (d: number) => meeting(d, 0, 3, [5, 6, 7], [11, 11, 11]);
+
+  it("one player 3-0 in 40%+ of 20+ meetings and of the last 10: 0.5U on him", () => {
+    // Home swept 2 in every 5 (40%), the rest went the distance.
+    const ms = series(30, (i) => (i % 5 < 2 ? homeSweep : plain));
+    expect(sweepPlay(ms, AT)).toEqual({ player: "home", rate: 40, recentRate: 40, units: 0.5, meetings: 30 });
+  });
+
+  it("the away player too", () => {
+    expect(sweepPlay(series(25, (i) => (i % 2 === 0 ? awaySweep : plain)), AT)).toMatchObject({ player: "away", rate: 52 });
+  });
+
+  it("not when the recent games don't back it up, or with fewer than 20 meetings", () => {
+    // 50% overall, but none of the last 10 were 3-0.
+    const faded = [...series(10, () => plain), ...series(20, () => homeSweep, 11)];
+    expect(sweepSides(faded, AT).sides[0]).toEqual({ player: "home", rate: 67, recentRate: 0 });
+    expect(sweepPlay(faded, AT)).toBeNull();
+    expect(sweepPlay(series(19, () => homeSweep), AT)).toBeNull();
+    expect(sweepPlay(series(30, (i) => (i % 3 === 0 ? homeSweep : plain)), AT)).toBeNull(); // 33%
   });
 });
 

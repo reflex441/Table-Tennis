@@ -57,8 +57,8 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
   }, [reload, poll.dashboard]);
 
   const inLeague = useMemo(() => (league === "ALL" ? matches : matches.filter((m) => m.league === league)), [matches, league]);
-  const shown = useMemo(() => inLeague.filter((m) => m.summary.matches >= Number(min) && (games === "all" || m.bot)), [inLeague, min, games]);
-  const botCount = useMemo(() => inLeague.filter((m) => m.bot).length, [inLeague]);
+  const shown = useMemo(() => inLeague.filter((m) => m.summary.matches >= Number(min) && (games === "all" || m.bot || m.sweep)), [inLeague, min, games]);
+  const botCount = useMemo(() => inLeague.filter((m) => m.bot || m.sweep).length, [inLeague]);
   const index = open === null ? -1 : shown.findIndex((m) => m.id === open);
 
   return (
@@ -257,6 +257,21 @@ function FormTag({ form }: { form: PlayerForm }) {
   );
 }
 
+/** The sweep bot play pill: "BOT 0.5U SWEEP · Lubas". */
+function SweepPill({ match: m, className = "" }: { match: TtMatch; className?: string }) {
+  if (!m.sweep) return null;
+  const name = m.sweep.player === "home" ? m.home.name : m.away.name;
+  return (
+    <span
+      className={`inline-flex w-fit items-center gap-1.5 rounded-full border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-200 ${className}`}
+      title={`Sweep bot play: ${name} won 3-0 in ${m.sweep.rate}% of ${m.sweep.meetings} meetings and ${m.sweep.recentRate}% of the last 10`}
+    >
+      <span className="rounded-full bg-violet-400 px-1.5 text-[9px] font-bold text-slate-950">BOT</span>
+      {m.sweep.units}U SWEEP <span className="font-normal text-violet-200/80">· {name}</span>
+    </span>
+  );
+}
+
 /** The bot play pill: "BOT 1.5U O74.5 · up to 77.5" (past that line it's no longer a bot play). */
 function BotPill({ match: m, className = "" }: { match: TtMatch; className?: string }) {
   if (!m.bot) return null;
@@ -310,7 +325,7 @@ function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; tim
       <button
         type="button"
         onClick={onOpen}
-        className={`card flex h-full w-full flex-col gap-2.5 p-3 text-left transition-[transform,border-color] duration-150 hover:border-muted/40 active:scale-[.985] motion-reduce:transition-none ${active ? "border-amber-400/70" : m.bot ? "border-amber-400/35 bg-amber-400/[.04]" : ""}`}
+        className={`card flex h-full w-full flex-col gap-2.5 p-3 text-left transition-[transform,border-color] duration-150 hover:border-muted/40 active:scale-[.985] motion-reduce:transition-none ${active ? "border-amber-400/70" : m.bot || m.sweep ? "border-amber-400/35 bg-amber-400/[.04]" : ""}`}
       >
         <span className="grid w-full grid-cols-[minmax(0,1fr)_auto] gap-2">
           <span className="min-w-0">
@@ -330,6 +345,7 @@ function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; tim
           </span>
         </span>
         <BotPill match={m} />
+        <SweepPill match={m} />
         {s.matches === 0 ? (
           <span className="text-xs italic text-muted">No H2H found yet</span>
         ) : (
@@ -364,7 +380,7 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
       <button
         type="button"
         onClick={onOpen}
-        className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-2.5 text-left transition-colors hover:bg-panel-2/60 md:grid-cols-[minmax(0,14rem)_5rem_6rem_minmax(0,1fr)_minmax(0,1fr)_6rem] ${active ? "bg-panel-2/80" : ""} ${m.bot ? "border-l-2 border-amber-400 bg-amber-400/[.04]" : "border-l-2 border-transparent"}`}
+        className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-2.5 text-left transition-colors hover:bg-panel-2/60 md:grid-cols-[minmax(0,14rem)_5rem_6rem_minmax(0,1fr)_minmax(0,1fr)_6rem] ${active ? "bg-panel-2/80" : ""} ${m.bot || m.sweep ? "border-l-2 border-amber-400 bg-amber-400/[.04]" : "border-l-2 border-transparent"}`}
       >
         <span className="min-w-0">
           <span className="flex items-center gap-1.5 truncate text-sm font-semibold">
@@ -375,6 +391,7 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
           </span>
           <span className="chip mt-1 bg-panel-2 text-[10px] text-muted">{m.league}</span>
           <BotPill match={m} className="mt-1 flex" />
+          <SweepPill match={m} className="mt-1 flex" />
         </span>
         <span className="text-right text-sm font-semibold tabular md:text-left">
           {formatTime(m.time, timezone)}

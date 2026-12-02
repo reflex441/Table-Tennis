@@ -21,7 +21,7 @@ import {
   type Period,
   type Rate,
 } from "@/lib/tt/h2h";
-import { BOT_RULE, PART_NAMES, SUPPORT_NAMES, botHoldsAt, botPlay, checkSide, closestSide, limitText, pools, todayH2H, withToday, type BotPlay, type PlayerForm, type SideCheck } from "@/lib/tt/bot";
+import { BOT_RULE, PART_NAMES, SUPPORT_NAMES, SWEEP_RULE, botHoldsAt, botPlay, checkSide, closestSide, limitText, pools, sweepSides, todayH2H, withToday, type BotPlay, type PlayerForm, type SideCheck } from "@/lib/tt/bot";
 import { api } from "@/lib/client-api";
 import { useSettings } from "../SettingsProvider";
 
@@ -225,6 +225,8 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
       {detail && all.length > 0 && <BotCheck match={match} bot={bot} lineCheck={lineCheck} closest={closest} line={line} setLine={setLineClamped} />}
 
       <AddAlarm match={match} h2h={h2h} all={all} bot={bot} line={line} />
+
+      {detail && all.length > 0 && <SweepCheck match={match} all={all} at={at} />}
 
       {error && <p className="mt-4 rounded-lg bg-under/10 px-3 py-2 text-sm text-under">{error}</p>}
       {!detail && !error && <SheetSkeleton />}
@@ -735,6 +737,82 @@ function BotCheck({ match, bot, lineCheck, closest, line, setLine }: { match: Tt
         </span>
       </div>
       {lineCheck && <Checks check={lineCheck} />}
+    </div>
+  );
+}
+
+/** The sweep bot play (one player 3-0 in 40%+ of 20+ meetings and of the last 10), or how close it is. */
+function SweepCheck({ match, all, at }: { match: TtMatch; all: H2HMatch[]; at: Date }) {
+  const { settings } = useSettings();
+  const [state, setState] = useState<{ busy: boolean; done?: string; error?: string }>({ busy: false });
+  const { meetings, sides } = useMemo(() => sweepSides(all, at), [all, at]);
+  const best = [...sides].sort((a, b) => b.rate - a.rate)[0];
+  const name = (p: "home" | "away") => (p === "home" ? match.home.name : match.away.name);
+  const ok = meetings >= SWEEP_RULE.minMeetings && best.rate >= SWEEP_RULE.minRate && best.recentRate >= SWEEP_RULE.minRecentRate;
+  if (!ok) {
+    return (
+      <p className="mt-3 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
+        <span className="font-semibold text-text">No sweep play</span> · best: {name(best.player)} 3-0 in {best.rate}% of {meetings}, {best.recentRate}% of the last {SWEEP_RULE.recent} (needs {SWEEP_RULE.minRate}%
+        and {SWEEP_RULE.minRecentRate}%, {SWEEP_RULE.minMeetings}+ meetings).
+      </p>
+    );
+  }
+  const who = name(best.player);
+  const add = async () => {
+    const send = (allowSimilar: boolean) =>
+      api<{ results: { status: string; message?: string }[] }>("/api/matches", {
+        method: "POST",
+        json: {
+          matches: [
+            {
+              player1: match.home.name,
+              player2: match.away.name,
+              competition: match.league,
+              startsAt: match.time,
+              timezone: settings.timezone,
+              reminderMinutes: settings.defaultReminderMinutes,
+              screenshotIds: [],
+              allowSimilar,
+              playType: "PERSONAL",
+              selection: "SWEEP",
+              pointsLine: null,
+              ouStats: null,
+              ouHitRate: null,
+              edge: null,
+              stakeUnits: SWEEP_RULE.units,
+              odds: null,
+              notes: `Sweep bot play: ${who} 3-0`,
+            },
+          ],
+        },
+      });
+    setState({ busy: true });
+    try {
+      let r = (await send(false)).results[0];
+      if (r.status === "similar" && window.confirm(`${r.message}\n\nAdd it anyway?`)) r = (await send(true)).results[0];
+      if (r.status === "created") setState({ busy: false, done: `Alarm set · ${SWEEP_RULE.units}U SWEEP ${who}` });
+      else setState({ busy: false, error: r.message ?? "Couldn't add it." });
+    } catch (err) {
+      setState({ busy: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  };
+  return (
+    <div className="mt-3 rounded-xl border border-violet-400/40 bg-violet-500/[.07] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <span className="chip bg-violet-400 text-[10px] font-bold text-slate-950">BOT PLAY</span>
+          {SWEEP_RULE.units}U SWEEP · {who}
+        </p>
+        <button type="button" className="btn bg-violet-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-violet-300 disabled:opacity-60" disabled={state.busy || Boolean(state.done)} onClick={() => void add()}>
+          {state.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : state.done ? <Check className="h-3.5 w-3.5" /> : <BellPlus className="h-3.5 w-3.5" />}
+          {state.done ? "Added" : "Add alarm"}
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-muted">
+        {who} won 3-0 in {best.rate}% of {meetings} meetings and {best.recentRate}% of the last {SWEEP_RULE.recent}. Added as a personal sweep, like every sweep.
+      </p>
+      {state.done && <p className="mt-1 text-[11px] text-over">{state.done}</p>}
+      {state.error && <p className="mt-1 text-[11px] text-under">{state.error}</p>}
     </div>
   );
 }
