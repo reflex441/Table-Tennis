@@ -21,7 +21,7 @@ import {
   type Period,
   type Rate,
 } from "@/lib/tt/h2h";
-import { BOT_RULE, botHoldsAt, botPlay, notBotReason, type BotPlay, type NotBotReason } from "@/lib/tt/bot";
+import { BOT_RULE, botHoldsAt, botPlay, limitText, notBotReason, withForm, type BotPlay, type NotBotReason, type PlayerForm } from "@/lib/tt/bot";
 import { api } from "@/lib/client-api";
 import { useSettings } from "../SettingsProvider";
 
@@ -157,7 +157,7 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
   const s = useMemo(() => summarize(h2h, line), [h2h, line]);
   const periodEdge = useMemo(() => edge(h2h, match.odds), [h2h, match.odds]);
   // The bot rule always uses every meeting stored, whatever period is picked.
-  const bot = useMemo(() => (detail ? botPlay(all) : match.bot), [detail, all, match.bot]);
+  const bot = useMemo(() => (detail ? withForm(botPlay(all), match.favourite, match.form) : match.bot), [detail, all, match.bot, match.favourite, match.form]);
   const whyNot = useMemo(() => notBotReason(all), [all]);
   const overAllAtLine = useMemo(() => summarize(all, line).over.pct, [all, line]);
   const a = match.home.name;
@@ -178,6 +178,11 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
               <span className="chip bg-panel-2">{match.league}</span>
               {start.toFormat("ccc d LLL, h:mm a")} {start.toFormat("ZZZZ")}
             </p>
+            {(match.form.home.played > 0 || match.form.away.played > 0) && (
+              <p className="mt-1 text-[11px] text-muted">
+                Today: {match.home.name} <TodayForm form={match.form.home} /> · {match.away.name} <TodayForm form={match.form.away} />
+              </p>
+            )}
           </div>
           <div className="flex shrink-0 gap-1">
             <IconButton label="Previous game" disabled={!onPrev} onClick={() => onPrev?.()}>
@@ -209,7 +214,7 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
         )}
       </div>
 
-      {detail && all.length > 0 && <BotCheck bot={bot} whyNot={whyNot} line={line} overAtLine={overAllAtLine} setLine={setLineClamped} />}
+      {detail && all.length > 0 && <BotCheck match={match} bot={bot} whyNot={whyNot} line={line} overAtLine={overAllAtLine} setLine={setLineClamped} />}
 
       <AddAlarm match={match} h2h={h2h} all={all} bot={bot} line={line} />
 
@@ -634,13 +639,13 @@ function HistoryItem({ m, a, b, line, timezone }: { m: H2HMatch; a: string; b: s
  * Is it a bot play, and is it still one at the bookmaker's line? Set the line
  * (it moves the slider below too) to the one the bookmaker shows.
  */
-function BotCheck({ bot, whyNot, line, overAtLine, setLine }: { bot: BotPlay | null; whyNot: NotBotReason; line: number; overAtLine: number | null; setLine: (n: number) => void }) {
+function BotCheck({ match, bot, whyNot, line, overAtLine, setLine }: { match: TtMatch; bot: BotPlay | null; whyNot: NotBotReason; line: number; overAtLine: number | null; setLine: (n: number) => void }) {
   if (!bot) {
     const why =
       whyNot.kind === "few"
         ? `${whyNot.meetings} meetings (needs ${BOT_RULE.minMeetings})`
         : whyNot.kind === "rate"
-          ? `over ${BOT_RULE.line} in ${whyNot.rate}% of ${whyNot.meetings} meetings (needs ${BOT_RULE.minRate}%)`
+          ? `${whyNot.pick.toLowerCase()} ${BOT_RULE.line} in ${whyNot.rate}% of ${whyNot.meetings} meetings (needs ${BOT_RULE.minRate}%)`
           : "no meetings with points yet";
     return (
       <p className="mt-3 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
@@ -648,19 +653,28 @@ function BotCheck({ bot, whyNot, line, overAtLine, setLine }: { bot: BotPlay | n
       </p>
     );
   }
+  const over = bot.pick === "OVER";
   const holds = botHoldsAt(bot, line);
+  const sideAtLine = overAtLine === null ? null : over ? overAtLine : 100 - overAtLine;
+  const fav = bot.formCut ? (bot.formCut === "home" ? match.home.name : match.away.name) : null;
+  const favForm = bot.formCut ? match.form[bot.formCut] : null;
   return (
     <div className="mt-3 rounded-xl border border-amber-400/40 bg-amber-400/[.07] p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex items-center gap-2 text-sm font-semibold">
           <span className="chip bg-amber-400 text-[10px] font-bold text-slate-950">BOT PLAY</span>
-          {bot.units}U OVER
+          {bot.units}U {bot.pick}
         </p>
-        <p className="text-xs text-amber-200">up to {bot.upTo}</p>
+        <p className="text-xs text-amber-200">{limitText(bot.pick, bot.limit)}</p>
       </div>
       <p className="mt-1 text-xs text-muted">
-        Over {bot.line} in {bot.rate}% of {bot.meetings} meetings. Still a bot play while the bookmaker&apos;s line is {bot.upTo} or lower.
+        {over ? "Over" : "Under"} {bot.line} in {bot.rate}% of {bot.meetings} meetings. Still a bot play while the bookmaker&apos;s line is {bot.limit} or {over ? "lower" : "higher"}.
       </p>
+      {fav && favForm && (
+        <p className="mt-1 text-xs text-warn">
+          {fav} is the clear favourite and {favForm.won}-{favForm.lost} today, so half stake. Form isn&apos;t proven yet: it&apos;s only a precaution.
+        </p>
+      )}
       <div className="mt-2 flex items-center gap-2">
         <span className="text-[11px] text-muted">Bookmaker&apos;s line</span>
         <IconButton label="Line down 1" disabled={line <= LINE_MIN} onClick={() => setLine(line - 1)}>
@@ -670,16 +684,13 @@ function BotCheck({ bot, whyNot, line, overAtLine, setLine }: { bot: BotPlay | n
         <IconButton label="Line up 1" disabled={line >= LINE_MAX} onClick={() => setLine(line + 1)}>
           <Plus className="h-3.5 w-3.5" />
         </IconButton>
-        <span
-          role="status"
-          className={`ml-auto rounded-md px-2 py-1 text-xs font-semibold ${holds ? "bg-over/15 text-over" : "bg-under/15 text-under"}`}
-        >
-          {holds ? `Bet ${bot.units}U O${line}` : `Past ${bot.upTo}: skip`}
+        <span role="status" className={`ml-auto rounded-md px-2 py-1 text-xs font-semibold ${holds ? "bg-over/15 text-over" : "bg-under/15 text-under"}`}>
+          {holds ? `Bet ${bot.units}U ${over ? "O" : "U"}${line}` : `${over ? "Past" : "Below"} ${bot.limit}: skip`}
         </span>
       </div>
-      {overAtLine !== null && (
+      {sideAtLine !== null && (
         <p className="mt-1 text-[11px] text-muted">
-          Over {line} in {overAtLine}% of all meetings{holds ? "" : ` (needs ${BOT_RULE.minRate}%)`}.
+          {over ? "Over" : "Under"} {line} in {sideAtLine}% of all meetings{holds ? "" : ` (needs ${BOT_RULE.minRate}%)`}.
         </p>
       )}
     </div>
@@ -697,7 +708,7 @@ function AddAlarm({ match, h2h, all, bot, line }: { match: TtMatch; h2h: H2HMatc
   const asBot = bot !== null && botHoldsAt(bot, line);
   const add = async () => {
     const s = summarize(asBot ? all : h2h, line);
-    const pick = asBot ? "OVER" : s.over.pct === null || s.over.pct === 50 ? null : s.over.pct > 50 ? "OVER" : "UNDER";
+    const pick = asBot ? bot.pick : s.over.pct === null || s.over.pct === 50 ? null : s.over.pct > 50 ? "OVER" : "UNDER";
     // BetsAPI's over/under odds are for its own line, so they only go with a pick at that exact line.
     const atBookLine = match.odds.totalLine !== null && line === match.odds.totalLine;
     const pickOdds = !atBookLine ? null : pick === "OVER" ? match.odds.overOdds : pick === "UNDER" ? match.odds.underOdds : null;
@@ -723,7 +734,7 @@ function AddAlarm({ match, h2h, all, bot, line }: { match: TtMatch; h2h: H2HMatc
               ouHitRate: s.over.pct,
               edge: e && e.side === pick ? e.edge : null,
               stakeUnits: asBot ? bot.units : null,
-              lineLimit: asBot ? bot.upTo : null,
+              lineLimit: asBot ? bot.limit : null,
               odds: pickOdds ?? (settings.useAverageOdds ? settings.averageOdds : null),
             },
           ],
@@ -736,7 +747,7 @@ function AddAlarm({ match, h2h, all, bot, line }: { match: TtMatch; h2h: H2HMatc
       if (r.status === "created")
         setState({
           busy: false,
-          done: `Alarm set ${settings.defaultReminderMinutes} min before${asBot ? ` · bot play ${bot.units}U OVER ${line}, up to ${bot.upTo}` : pick ? ` · ${pick} ${line}` : ""}`,
+          done: `Alarm set ${settings.defaultReminderMinutes} min before${asBot ? ` · bot play ${bot.units}U ${bot.pick} ${line}, ${limitText(bot.pick, bot.limit)}` : pick ? ` · ${pick} ${line}` : ""}`,
         });
       else setState({ busy: false, error: r.message ?? "Couldn't add it." });
     } catch (err) {
@@ -747,19 +758,30 @@ function AddAlarm({ match, h2h, all, bot, line }: { match: TtMatch; h2h: H2HMatc
     <div className="mt-3">
       <button type="button" className="btn w-full bg-amber-400 py-2.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60" disabled={state.busy || Boolean(state.done)} onClick={() => void add()}>
         {state.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : state.done ? <Check className="h-4 w-4" /> : <BellPlus className="h-4 w-4" />}
-        {state.done ? "Added to your dashboard" : asBot ? `Add alarm · ${bot.units}U OVER ${line}` : "Add alarm"}
+        {state.done ? "Added to your dashboard" : asBot ? `Add alarm · ${bot.units}U ${bot.pick} ${line}` : "Add alarm"}
       </button>
       {state.done && <p className="mt-1 text-center text-[11px] text-over">{state.done}</p>}
       {state.error && <p className="mt-1 text-center text-[11px] text-under">{state.error}</p>}
       {!state.done && !state.error && (
         <p className="mt-1 text-center text-[11px] text-muted">
           {asBot
-            ? `Adds it as a bot play: ${bot.units}U OVER ${line}, still one up to ${bot.upTo}.`
+            ? `Adds it as a bot play: ${bot.units}U ${bot.pick} ${line}, still one ${limitText(bot.pick, bot.limit)}.`
             : bot
-              ? `Past ${bot.upTo} it isn't a bot play: this adds a personal play with the O/U at ${line}.`
+              ? `${bot.pick === "OVER" ? "Past" : "Below"} ${bot.limit} it isn't a bot play: this adds a personal play with the O/U at ${line}.`
               : "Uses the O/U at the line and period below as the pick (a personal play)."}
         </p>
       )}
     </div>
+  );
+}
+
+/** "2-1" (won-lost) today, red when cold (2+ games, more lost than won). */
+function TodayForm({ form }: { form: PlayerForm }) {
+  if (!form.played) return <span>no games yet</span>;
+  const cold = form.played >= 2 && form.lost > form.won;
+  return (
+    <span className={`tabular ${cold ? "font-semibold text-under" : "text-text"}`}>
+      {form.won}-{form.lost}
+    </span>
   );
 }

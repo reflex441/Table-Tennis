@@ -42,7 +42,8 @@ function formatPercent(n: number): string {
 export function statsLine(stats: NotificationMatch["statistics"]): string | null {
   if (!stats) return null;
   const parts: string[] = [];
-  if (stats.selection) parts.push(pickText(stats.selection, stats.pointsLine) + (stats.lineLimit != null ? ` (bot play up to ${stats.lineLimit})` : ""));
+  const limit = stats.lineLimit != null && (stats.selection === "OVER" || stats.selection === "UNDER") ? ` (bot play ${stats.selection === "OVER" ? "up" : "down"} to ${stats.lineLimit})` : "";
+  if (stats.selection) parts.push(pickText(stats.selection, stats.pointsLine) + limit);
   if (stats.ouStats || stats.ouHitRate !== null) {
     const pct = stats.ouHitRate !== null ? formatPercent(stats.ouHitRate) : null;
     parts.push(`O/U ${[stats.ouStats, pct].filter(Boolean).join(" - ")}`);

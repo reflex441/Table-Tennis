@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { DEFAULT_LINE, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
-import { botPlay, type BotPlay } from "./bot";
+import { BOT_RULE, botPlay, clearFavourite, withForm, type BotPlay, type MatchForm, type PlayerForm } from "./bot";
 
 /** The match list (H2H page) and one match's sheet, from the stored BetsAPI matches. */
 
@@ -25,8 +25,12 @@ export interface TtMatch {
   line: number;
   summary: H2HSummary;
   edge: EdgeResult | null;
-  /** A bot play (25+ meetings, over 74.5 in 70%+): the pick, units and the last line it holds at. */
+  /** A bot play (25+ meetings, 70%+ one side of 74.5): the pick, units and the furthest line it holds at. */
   bot: BotPlay | null;
+  /** Each player's games in the hours before this one. */
+  form: MatchForm;
+  /** The clear favourite (odds of 1.50 or shorter, else 70%+ of the H2H wins). */
+  favourite: "home" | "away" | null;
 }
 
 export interface TtMatchDetail {
@@ -97,14 +101,51 @@ const eventSelect = {
 
 type UpcomingRow = Prisma.TtEventGetPayload<{ select: typeof eventSelect }>;
 
+/** Each player's finished games (any opponent) in the hours before each match. */
+async function dayForm(prisma: PrismaClient, rows: UpcomingRow[]): Promise<Map<number, MatchForm>> {
+  const out = new Map<number, MatchForm>();
+  if (!rows.length) return out;
+  const windowMs = BOT_RULE.formHours * 3_600_000;
+  const times = rows.map((r) => r.time.getTime());
+  const ids = [...new Set(rows.flatMap((r) => [r.homeId, r.awayId]))];
+  const games = await prisma.ttEvent.findMany({
+    where: {
+      status: 3,
+      homeSets: { not: null },
+      time: { gte: new Date(Math.min(...times) - windowMs), lt: new Date(Math.max(...times)) },
+      OR: [{ homeId: { in: ids } }, { awayId: { in: ids } }],
+    },
+    select: { id: true, time: true, homeId: true, awayId: true, homeSets: true, awaySets: true },
+  });
+  const formOf = (playerId: number, before: Date, exceptId: number): PlayerForm => {
+    const from = before.getTime() - windowMs;
+    let won = 0;
+    let lost = 0;
+    for (const g of games) {
+      if (g.id === exceptId || g.time >= before || g.time.getTime() < from || (g.homeId !== playerId && g.awayId !== playerId)) continue;
+      const mine = g.homeId === playerId ? g.homeSets! : g.awaySets!;
+      const theirs = g.homeId === playerId ? g.awaySets! : g.homeSets!;
+      if (mine > theirs) won++;
+      else if (theirs > mine) lost++;
+    }
+    return { played: won + lost, won, lost };
+  };
+  for (const r of rows) out.set(r.id, { home: formOf(r.homeId, r.time, r.id), away: formOf(r.awayId, r.time, r.id) });
+  return out;
+}
+
 async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): Promise<{ match: TtMatch; h2h: H2HMatch[] }[]> {
   const ids = [...new Set(rows.flatMap((r) => [r.homeId, r.awayId]))];
   const players = new Map((await prisma.ttPlayer.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
   const past = await meetings(prisma, rows.map((r) => pairOf(r.homeId, r.awayId)), now);
+  const forms = await dayForm(prisma, rows);
   return rows.map((r) => {
     const h2h = (past.get(pairOf(r.homeId, r.awayId).join(":")) ?? []).map((e) => orient(e, r.homeId));
     const odds: TtOdds = { homeOdds: r.homeOdds, awayOdds: r.awayOdds, totalLine: r.totalLine, overOdds: r.overOdds, underOdds: r.underOdds };
     const line = DEFAULT_LINE;
+    const summary = summarize(h2h, line);
+    const form = forms.get(r.id) ?? { home: { played: 0, won: 0, lost: 0 }, away: { played: 0, won: 0, lost: 0 } };
+    const favourite = clearFavourite(odds, summary.aWins, summary.bWins);
     return {
       h2h,
       match: {
@@ -116,9 +157,11 @@ async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): 
         away: { id: r.awayId, name: players.get(r.awayId) ?? "?" },
         odds,
         line,
-        summary: summarize(h2h, line),
+        summary,
         edge: edge(h2h, odds),
-        bot: botPlay(h2h),
+        bot: withForm(botPlay(h2h), favourite, form),
+        form,
+        favourite,
       },
     };
   });

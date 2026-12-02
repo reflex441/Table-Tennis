@@ -28,10 +28,11 @@ export function SelectionBadge({ selection, pointsLine }: { selection: Selection
 
 /** A bot play's last line, "up to 77.5": past it, it's no longer a bot play. */
 export function LineLimitChip({ limit, selection }: { limit: number | null | undefined; selection: Selection | null }) {
-  if (limit == null || selection !== "OVER") return null;
+  if (limit == null || (selection !== "OVER" && selection !== "UNDER")) return null;
+  const over = selection === "OVER";
   return (
-    <span className="chip bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/40" title={`Bot play while the over line is ${limit} or lower; past it, skip it`}>
-      bot play up to {limit}
+    <span className="chip bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/40" title={`Bot play while the ${over ? "over" : "under"} line is ${limit} or ${over ? "lower" : "higher"}; past it, skip it`}>
+      bot play {over ? "up" : "down"} to {limit}
     </span>
   );
 }

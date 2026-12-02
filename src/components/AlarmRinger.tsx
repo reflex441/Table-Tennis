@@ -307,9 +307,13 @@ export function AlarmRinger() {
             <span className="text-muted">
               EDGE: <span className="font-semibold text-text">{formatPct(s.edge)}</span>
             </span>
-            {s.lineLimit != null && s.selection === "OVER" && (
+            {s.lineLimit != null && (s.selection === "OVER" || s.selection === "UNDER") && (
               <p className="w-full rounded-lg bg-amber-400/10 px-2.5 py-1.5 text-xs text-amber-200">
-                Check the bookmaker&apos;s line: <b>OVER {s.lineLimit} or lower</b> is still a bot play. Past {s.lineLimit}, skip it.
+                Check the bookmaker&apos;s line:{" "}
+                <b>
+                  {s.selection} {s.lineLimit} or {s.selection === "OVER" ? "lower" : "higher"}
+                </b>{" "}
+                is still a bot play. {s.selection === "OVER" ? "Past" : "Below"} {s.lineLimit}, skip it.
               </p>
             )}
           </div>
