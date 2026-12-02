@@ -1,88 +1,194 @@
-import { DEFAULT_LINE, LINE_MAX, LINE_MIN, totalPoints, withPoints, type H2HMatch } from "./h2h";
+import { DateTime } from "luxon";
+import { DEFAULT_LINE, LINE_MAX, LINE_MIN, firstSetPoints, isSplit, isSweep, totalPoints, withPoints, type H2HMatch } from "./h2h";
 
 /**
- * Bot plays: the profile that made money on the bot's picks. From 899 settled
- * bets (2 Oct - 1 Dec 2026), with the H2H as it was when each was played:
- * OVERs with 25+ meetings and the over hitting 70%+ of them at 74.5 won 68% of
- * 110 picks, +23.5% a unit, the same in both halves of the period; at 75%+
- * they won 75% (+34%). The rest of the bot's picks made +7% and lost money in
- * the second half.
+ * Bot plays: over or under 74.5, judged on the two players' H2H.
  *
- * UNDERs use the same rule the other way round, at 1U at most: all the bot's
- * unders finished under 74.5 in 58% of 79 matches (+8% at 1.85), but 46% in
- * the second half, and a stronger under H2H didn't do better, so they're the
- * less proven side.
+ * Each side gets a score: its O/U % at the line from several windows,
+ * weighted so the past year counts most, with the historical hit rate (every
+ * meeting stored) close behind, then the last 50, the rolling windows (last
+ * 20 / 10 / 5) and the last 6 months. The sweep, split and first set over 18.5
+ * rates (past year) move it: an over wants a low sweep rate, a high split
+ * rate and a high O18.5; an under the opposite. They go together: across 317
+ * pairs, the over % moved with sweep -0.92, split +0.77, O18.5 +0.59.
  *
- * Bookmakers move the line, so a play only holds up to a line: for an over the
- * last line still 70%+ over, for an under the lowest still 70%+ under. Past
- * it, it's no longer a bot play (bets placed past it won 38%). Every meeting
- * stored counts (up to two years), the way the bot counts them: the 2026-only
- * numbers did worse.
+ * Score 70+ (with 15+ meetings in the past year) is a bot play; an over at
+ * 78+ is 1.5U, else 1U; unders are 1U at most. Bookmakers move the line, so a
+ * play holds up to a line: the furthest one (higher for an over, lower for an
+ * under) still scoring 70+. Past it, it's no longer a bot play.
+ *
+ * An under is half stake when the clear underdog has already beaten the
+ * favourite 2+ times today (a precaution, not proven).
+ *
+ * Background (899 settled bets, 2 Oct - 1 Dec 2026): the bot's overs with 25+
+ * meetings and 70%+ over 74.5 won 68% of 110 picks (+23.5% a unit), and bets
+ * placed past the line limit won 38%.
  */
 export const BOT_RULE = {
-  minMeetings: 25,
-  /** Pick side % at the line, rounded the way the page shows it. */
-  minRate: 70,
-  strongRate: 75,
   line: DEFAULT_LINE,
+  /** How much each window's O/U % counts (out of 100): the past year most, the historical hit rate close behind. */
+  weights: { year: 35, all: 25, l50: 15, l20: 10, l10: 5, l5: 5, sixMonths: 5 },
+  /** Bot play from this score, with this many meetings in the past year. */
+  minScore: 70,
+  minYearMeetings: 15,
+  /** Overs scoring this: 1.5U. */
+  strongScore: 78,
   units: 1,
-  /** Overs at 75%+. */
   strongUnits: 1.5,
   /** Unders: never more than this. */
   underMaxUnits: 1,
-  /** "Today's" games: the ones in the hours before the match. */
+  /** Each supporting stat (past year) that agrees with the pick adds this; each against it takes it off. */
+  supportPoints: 3,
+  /** Low / high (roughly the bottom and top third of pairs). */
+  sweep: { low: 15, high: 30 },
+  split: { low: 45, high: 55 },
+  firstSetOver: { low: 48, high: 58 },
+  /** Half stake on an under once the clear underdog has beaten the favourite this many times today. */
+  underdogWinsToday: 2,
+  /** "Today": the calendar day where the leagues play. */
+  dayZone: "Europe/Prague",
+  /** Each player's games (any opponent) shown as "2-1 today": the hours before the match. */
   formHours: 6,
 } as const;
 
 export type BotPick = "OVER" | "UNDER";
+export type Part = keyof typeof BOT_RULE.weights;
+export type SupportStat = "sweep" | "split" | "firstSetOver";
+
+export interface PartCheck {
+  part: Part;
+  weight: number;
+  /** Meetings in it (with points). */
+  n: number;
+  /** The pick side's %, rounded like the page. */
+  rate: number | null;
+}
+export interface SupportCheck {
+  stat: SupportStat;
+  /** The stat's % over the past year. */
+  value: number | null;
+  /** + agrees with the pick, - goes against it, 0 neither. */
+  points: number;
+}
+/** One side checked at one line. */
+export interface SideCheck {
+  pick: BotPick;
+  line: number;
+  parts: PartCheck[];
+  support: SupportCheck[];
+  /** The weighted O/U % plus the supporting stats' points. */
+  score: number | null;
+  yearMeetings: number;
+  ok: boolean;
+}
 
 export interface BotPlay {
   pick: BotPick;
   /** The line it's judged at (74.5). */
   line: number;
   units: number;
-  /** The pick side's % at 74.5. */
-  rate: number;
-  /** Meetings with points. */
+  /** Its score at 74.5. */
+  score: number;
+  /** Meetings with points (all of them). */
   meetings: number;
+  /** The checks at 74.5. */
+  check: SideCheck;
   /** Over: the highest line it still holds at. Under: the lowest. Past it, not a bot play. */
   limit: number;
-  /** Half stake: the clear favourite has lost more than he's won today (unders only). */
+  /** Half stake: the clear underdog has already beaten this favourite 2+ times today (unders only). */
   formCut: "home" | "away" | null;
+  /** How many times the underdog has beaten the favourite today (when formCut is set). */
+  underdogWins: number;
 }
 
-const pct = (totals: number[], hit: (t: number) => boolean) => Math.round((totals.filter(hit).length / totals.length) * 100);
+interface Scored {
+  ms: number;
+  total: number;
+  sweep: boolean;
+  split: boolean;
+  firstSetOver: boolean;
+}
+/** The meetings the score looks at, newest first. */
+export interface Pools {
+  all: Scored[];
+  year: Scored[];
+  sixMonths: Scored[];
+}
 
-/** The bot play of these meetings (all of them, newest first), or null. */
-export function botPlay(matches: H2HMatch[]): BotPlay | null {
-  const totals = withPoints(matches).map(totalPoints);
-  if (totals.length < BOT_RULE.minMeetings) return null;
-  const { line, minRate } = BOT_RULE;
-  const over = pct(totals, (t) => t > line);
-  if (over >= minRate) {
-    let limit = line;
-    while (limit + 1 <= LINE_MAX && pct(totals, (t) => t > limit + 1) >= minRate) limit += 1;
-    return { pick: "OVER", line, units: over >= BOT_RULE.strongRate ? BOT_RULE.strongUnits : BOT_RULE.units, rate: over, meetings: totals.length, limit, formCut: null };
-  }
-  const under = pct(totals, (t) => t < line);
-  if (under >= minRate) {
-    let limit = line;
-    while (limit - 1 >= LINE_MIN && pct(totals, (t) => t < limit - 1) >= minRate) limit -= 1;
-    return { pick: "UNDER", line, units: Math.min(BOT_RULE.units, BOT_RULE.underMaxUnits), rate: under, meetings: totals.length, limit, formCut: null };
+/** Meetings with points (any order), as every meeting, the past year and the last 6 months before `at`. */
+export function pools(matches: H2HMatch[], at: Date): Pools {
+  const t = DateTime.fromJSDate(at, { zone: "utc" });
+  const yearStart = t.minus({ years: 1 }).toMillis();
+  const sixStart = t.minus({ months: 6 }).toMillis();
+  const all = withPoints(matches)
+    .map((m): Scored => ({ ms: Date.parse(m.time), total: totalPoints(m), sweep: isSweep(m), split: isSplit(m), firstSetOver: firstSetPoints(m) > 18.5 }))
+    .filter((m) => m.ms < at.getTime())
+    .sort((a, b) => b.ms - a.ms);
+  return { all, year: all.filter((m) => m.ms >= yearStart), sixMonths: all.filter((m) => m.ms >= sixStart) };
+}
+
+const pct = (ms: Scored[], hit: (m: Scored) => boolean) => (ms.length ? Math.round((ms.filter(hit).length / ms.length) * 100) : null);
+
+/** The score of one side at one line. */
+export function checkSide(p: Pools, pick: BotPick, line: number): SideCheck {
+  const side = (m: Scored) => (pick === "OVER" ? m.total > line : m.total < line);
+  const w = BOT_RULE.weights;
+  const windows: [Part, Scored[]][] = [
+    ["year", p.year],
+    ["all", p.all],
+    ["l50", p.all.slice(0, 50)],
+    ["l20", p.all.slice(0, 20)],
+    ["l10", p.all.slice(0, 10)],
+    ["l5", p.all.slice(0, 5)],
+    ["sixMonths", p.sixMonths],
+  ];
+  const parts = windows.map(([part, ms]): PartCheck => ({ part, weight: w[part], n: ms.length, rate: pct(ms, side) }));
+  const used = parts.filter((x) => x.rate !== null);
+  const weightSum = used.reduce((s, x) => s + x.weight, 0);
+  const base = weightSum ? used.reduce((s, x) => s + x.weight * x.rate!, 0) / weightSum : null;
+
+  // Sweep, split and O18.5 over the past year (every meeting when there's none in it).
+  const src = p.year.length ? p.year : p.all;
+  const sign = pick === "OVER" ? 1 : -1;
+  const lean = (value: number | null, band: { low: number; high: number }, overLikesHigh: boolean) => {
+    if (value === null) return 0;
+    const forOver = value >= band.high ? (overLikesHigh ? 1 : -1) : value <= band.low ? (overLikesHigh ? -1 : 1) : 0;
+    return sign * forOver * BOT_RULE.supportPoints;
+  };
+  const sweep = pct(src, (m) => m.sweep);
+  const split = pct(src, (m) => m.split);
+  const firstSetOver = pct(src, (m) => m.firstSetOver);
+  const support: SupportCheck[] = [
+    { stat: "sweep", value: sweep, points: lean(sweep, BOT_RULE.sweep, false) },
+    { stat: "split", value: split, points: lean(split, BOT_RULE.split, true) },
+    { stat: "firstSetOver", value: firstSetOver, points: lean(firstSetOver, BOT_RULE.firstSetOver, true) },
+  ];
+  const score = base === null ? null : Math.round(base + support.reduce((s, x) => s + x.points, 0));
+  return { pick, line, parts, support, score, yearMeetings: p.year.length, ok: score !== null && score >= BOT_RULE.minScore && p.year.length >= BOT_RULE.minYearMeetings };
+}
+
+/** The bot play of these meetings (the pair's, as of `at` = the match's start), or null. */
+export function botPlay(matches: H2HMatch[], at: Date): BotPlay | null {
+  const p = pools(matches, at);
+  for (const pick of ["OVER", "UNDER"] as const) {
+    const check = checkSide(p, pick, BOT_RULE.line);
+    if (!check.ok) continue;
+    const step = pick === "OVER" ? 1 : -1;
+    let limit = BOT_RULE.line;
+    while (limit + step <= LINE_MAX && limit + step >= LINE_MIN && checkSide(p, pick, limit + step).ok) limit += step;
+    const units = pick === "OVER" ? (check.score! >= BOT_RULE.strongScore ? BOT_RULE.strongUnits : BOT_RULE.units) : Math.min(BOT_RULE.units, BOT_RULE.underMaxUnits);
+    return { pick, line: BOT_RULE.line, units, score: check.score!, meetings: p.all.length, check, limit, formCut: null, underdogWins: 0 };
   }
   return null;
 }
 
-/** Why a match isn't a bot play (for the match sheet). */
-export type NotBotReason = { kind: "few"; meetings: number } | { kind: "rate"; pick: BotPick; rate: number; meetings: number } | { kind: "none" };
-
-export function notBotReason(matches: H2HMatch[]): NotBotReason {
-  const totals = withPoints(matches).map(totalPoints);
-  if (!totals.length) return { kind: "none" };
-  if (totals.length < BOT_RULE.minMeetings) return { kind: "few", meetings: totals.length };
-  const over = pct(totals, (t) => t > BOT_RULE.line);
-  const under = pct(totals, (t) => t < BOT_RULE.line);
-  return over >= under ? { kind: "rate", pick: "OVER", rate: over, meetings: totals.length } : { kind: "rate", pick: "UNDER", rate: under, meetings: totals.length };
+/** For a match that isn't a bot play: the better side's checks at 74.5 (to show what's missing). */
+export function closestSide(matches: H2HMatch[], at: Date): SideCheck | null {
+  const p = pools(matches, at);
+  if (!p.all.length) return null;
+  const over = checkSide(p, "OVER", BOT_RULE.line);
+  const under = checkSide(p, "UNDER", BOT_RULE.line);
+  return (over.score ?? 0) >= (under.score ?? 0) ? over : under;
 }
 
 /** Still a bot play at the bookmaker's line? (Lower is better for an over, higher for an under.) */
@@ -94,21 +200,24 @@ export const botLabel = (play: BotPlay) => `${play.units}U ${play.pick === "OVER
 /** "up to 77.5" / "down to 72.5" */
 export const limitText = (pick: BotPick | string, limit: number) => `${pick === "UNDER" ? "down" : "up"} to ${limit}`;
 
-// --- today's form (a precaution, not proven) ---
+export const PART_NAMES: Record<Part, string> = { year: "Past year", l50: "Last 50", l20: "Last 20", l10: "Last 10", l5: "Last 5", sixMonths: "Last 6 months", all: "All meetings" };
+export const SUPPORT_NAMES: Record<SupportStat, string> = { sweep: "Sweep", split: "Split", firstSetOver: "O18.5 S1" };
 
-/** A player's games in the hours before the match. */
-export interface PlayerForm {
-  played: number;
-  won: number;
-  lost: number;
-}
-export interface MatchForm {
-  home: PlayerForm;
-  away: PlayerForm;
-}
+// --- today ---
 
-/** Cold today: 2+ games and more lost than won. */
-export const isCold = (f: PlayerForm) => f.played >= 2 && f.lost > f.won;
+/** The pair's meetings earlier today (the leagues' calendar day), and how many each won (A = home). */
+export function todayH2H(matches: H2HMatch[], at: Date): { played: number; home: number; away: number } {
+  const day = DateTime.fromJSDate(at, { zone: BOT_RULE.dayZone }).toISODate();
+  let home = 0;
+  let away = 0;
+  for (const m of matches) {
+    const t = Date.parse(m.time);
+    if (t >= at.getTime() || DateTime.fromMillis(t, { zone: BOT_RULE.dayZone }).toISODate() !== day) continue;
+    if (m.aSets > m.bSets) home++;
+    else if (m.bSets > m.aSets) away++;
+  }
+  return { played: home + away, home, away };
+}
 
 /**
  * The clear favourite: odds of 1.50 or shorter (-200), or, without odds, 70%+
@@ -122,8 +231,22 @@ export function clearFavourite(odds: { homeOdds: number | null; awayOdds: number
   return homeWins / n >= 0.7 ? "home" : awayWins / n >= 0.7 ? "away" : null;
 }
 
-/** An under whose clear favourite has lost more than he's won today: half stake. */
-export function withForm(play: BotPlay | null, favourite: "home" | "away" | null, form: MatchForm | null): BotPlay | null {
-  if (!play || play.pick !== "UNDER" || !favourite || !form || !isCold(form[favourite])) return play;
-  return { ...play, units: play.units / 2, formCut: favourite };
+/** An under whose clear underdog has already beaten the favourite 2+ times today: half stake. */
+export function withToday(play: BotPlay | null, favourite: "home" | "away" | null, today: { home: number; away: number }): BotPlay | null {
+  if (!play || play.pick !== "UNDER" || !favourite) return play;
+  const underdogWins = favourite === "home" ? today.away : today.home;
+  if (underdogWins < BOT_RULE.underdogWinsToday) return play;
+  return { ...play, units: play.units / 2, formCut: favourite, underdogWins };
+}
+
+// --- each player's games today (shown, not used by the rule) ---
+
+export interface PlayerForm {
+  played: number;
+  won: number;
+  lost: number;
+}
+export interface MatchForm {
+  home: PlayerForm;
+  away: PlayerForm;
 }

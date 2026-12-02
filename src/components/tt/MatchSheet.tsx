@@ -21,7 +21,7 @@ import {
   type Period,
   type Rate,
 } from "@/lib/tt/h2h";
-import { BOT_RULE, botHoldsAt, botPlay, limitText, notBotReason, withForm, type BotPlay, type NotBotReason, type PlayerForm } from "@/lib/tt/bot";
+import { BOT_RULE, PART_NAMES, SUPPORT_NAMES, botHoldsAt, botPlay, checkSide, closestSide, limitText, pools, todayH2H, withToday, type BotPlay, type PlayerForm, type SideCheck } from "@/lib/tt/bot";
 import { api } from "@/lib/client-api";
 import { useSettings } from "../SettingsProvider";
 
@@ -157,9 +157,11 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
   const s = useMemo(() => summarize(h2h, line), [h2h, line]);
   const periodEdge = useMemo(() => edge(h2h, match.odds), [h2h, match.odds]);
   // The bot rule always uses every meeting stored, whatever period is picked.
-  const bot = useMemo(() => (detail ? withForm(botPlay(all), match.favourite, match.form) : match.bot), [detail, all, match.bot, match.favourite, match.form]);
-  const whyNot = useMemo(() => notBotReason(all), [all]);
-  const overAllAtLine = useMemo(() => summarize(all, line).over.pct, [all, line]);
+  const at = useMemo(() => new Date(match.time), [match.time]);
+  const bot = useMemo(() => (detail ? withToday(botPlay(all, at), match.favourite, todayH2H(all, at)) : match.bot), [detail, all, at, match.bot, match.favourite]);
+  // The checks at the line set (so moving it shows what changes), or what a non-bot-play is missing.
+  const lineCheck = useMemo(() => (bot ? checkSide(pools(all, at), bot.pick, line) : null), [bot, all, at, line]);
+  const closest = useMemo(() => (bot ? null : closestSide(all, at)), [bot, all, at]);
   const a = match.home.name;
   const b = match.away.name;
   const start = DateTime.fromISO(match.time).setZone(tz);
@@ -181,6 +183,12 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
             {(match.form.home.played > 0 || match.form.away.played > 0) && (
               <p className="mt-1 text-[11px] text-muted">
                 Today: {match.home.name} <TodayForm form={match.form.home} /> · {match.away.name} <TodayForm form={match.form.away} />
+                {match.today.played > 0 && (
+                  <>
+                    {" "}
+                    · met {match.today.played}× today ({match.today.home}-{match.today.away})
+                  </>
+                )}
               </p>
             )}
           </div>
@@ -214,7 +222,7 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
         )}
       </div>
 
-      {detail && all.length > 0 && <BotCheck match={match} bot={bot} whyNot={whyNot} line={line} overAtLine={overAllAtLine} setLine={setLineClamped} />}
+      {detail && all.length > 0 && <BotCheck match={match} bot={bot} lineCheck={lineCheck} closest={closest} line={line} setLine={setLineClamped} />}
 
       <AddAlarm match={match} h2h={h2h} all={all} bot={bot} line={line} />
 
@@ -635,29 +643,59 @@ function HistoryItem({ m, a, b, line, timezone }: { m: H2HMatch; a: string; b: s
   );
 }
 
+/** How the score is made: each window's O/U % and weight, then the supporting stats' points. */
+function Checks({ check }: { check: SideCheck }) {
+  const side = check.pick === "OVER" ? "over" : "under";
+  return (
+    <div className="mt-2 flex flex-col gap-1.5 text-[11px]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {check.parts.map((p) => (
+          <span
+            key={p.part}
+            className={`rounded-md px-1.5 py-0.5 tabular ${p.rate === null ? "bg-panel-2 text-muted" : p.rate >= BOT_RULE.minScore ? "bg-over/15 text-over" : "bg-panel-2 text-text"}`}
+            title={`${PART_NAMES[p.part]}: ${p.n} meetings, counts ${p.weight} of 100`}
+          >
+            {PART_NAMES[p.part]} {p.rate ?? "–"}% <span className="opacity-60">×{p.weight}</span>
+          </span>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {check.support.map((x) => (
+          <span
+            key={x.stat}
+            className={`rounded-md px-1.5 py-0.5 tabular ${x.points > 0 ? "bg-over/15 text-over" : x.points < 0 ? "bg-under/15 text-under" : "bg-panel-2 text-muted"}`}
+            title={`${SUPPORT_NAMES[x.stat]} over the past year: ${x.points > 0 ? `good for the ${side}` : x.points < 0 ? `against the ${side}` : "neither"}`}
+          >
+            {SUPPORT_NAMES[x.stat]} {x.value ?? "–"}% {x.points > 0 ? `+${x.points}` : x.points < 0 ? x.points : ""}
+          </span>
+        ))}
+        <span className={check.ok ? "font-semibold text-over" : "text-muted"}>
+          Score {check.score ?? "–"} (needs {BOT_RULE.minScore}
+          {check.yearMeetings < BOT_RULE.minYearMeetings ? ` and ${BOT_RULE.minYearMeetings}+ meetings in the past year, has ${check.yearMeetings}` : ""})
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Is it a bot play, and is it still one at the bookmaker's line? Set the line
  * (it moves the slider below too) to the one the bookmaker shows.
  */
-function BotCheck({ match, bot, whyNot, line, overAtLine, setLine }: { match: TtMatch; bot: BotPlay | null; whyNot: NotBotReason; line: number; overAtLine: number | null; setLine: (n: number) => void }) {
+function BotCheck({ match, bot, lineCheck, closest, line, setLine }: { match: TtMatch; bot: BotPlay | null; lineCheck: SideCheck | null; closest: SideCheck | null; line: number; setLine: (n: number) => void }) {
   if (!bot) {
-    const why =
-      whyNot.kind === "few"
-        ? `${whyNot.meetings} meetings (needs ${BOT_RULE.minMeetings})`
-        : whyNot.kind === "rate"
-          ? `${whyNot.pick.toLowerCase()} ${BOT_RULE.line} in ${whyNot.rate}% of ${whyNot.meetings} meetings (needs ${BOT_RULE.minRate}%)`
-          : "no meetings with points yet";
     return (
-      <p className="mt-3 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
-        <span className="font-semibold text-text">Not a bot play</span> · {why}.
-      </p>
+      <div className="mt-3 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
+        <span className="font-semibold text-text">Not a bot play</span>
+        {closest ? ` · closest: ${closest.pick} ${BOT_RULE.line}` : " · no meetings with points yet"}
+        {closest && <Checks check={closest} />}
+      </div>
     );
   }
   const over = bot.pick === "OVER";
   const holds = botHoldsAt(bot, line);
-  const sideAtLine = overAtLine === null ? null : over ? overAtLine : 100 - overAtLine;
   const fav = bot.formCut ? (bot.formCut === "home" ? match.home.name : match.away.name) : null;
-  const favForm = bot.formCut ? match.form[bot.formCut] : null;
+  const dog = bot.formCut ? (bot.formCut === "home" ? match.away.name : match.home.name) : null;
   return (
     <div className="mt-3 rounded-xl border border-amber-400/40 bg-amber-400/[.07] p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -668,11 +706,12 @@ function BotCheck({ match, bot, whyNot, line, overAtLine, setLine }: { match: Tt
         <p className="text-xs text-amber-200">{limitText(bot.pick, bot.limit)}</p>
       </div>
       <p className="mt-1 text-xs text-muted">
-        {over ? "Over" : "Under"} {bot.line} in {bot.rate}% of {bot.meetings} meetings. Still a bot play while the bookmaker&apos;s line is {bot.limit} or {over ? "lower" : "higher"}.
+        Still a bot play while the bookmaker&apos;s line is {bot.limit} or {over ? "lower" : "higher"}.
+        {over && bot.units === BOT_RULE.strongUnits ? ` Score ${bot.score} (${BOT_RULE.strongScore}+): 1.5U.` : ` Score ${bot.score}.`}
       </p>
-      {fav && favForm && (
+      {fav && dog && (
         <p className="mt-1 text-xs text-warn">
-          {fav} is the clear favourite and {favForm.won}-{favForm.lost} today, so half stake. Form isn&apos;t proven yet: it&apos;s only a precaution.
+          {dog} (the underdog) has already beaten {fav} {bot.underdogWins}× today, so half stake. A precaution, not proven.
         </p>
       )}
       <div className="mt-2 flex items-center gap-2">
@@ -688,11 +727,7 @@ function BotCheck({ match, bot, whyNot, line, overAtLine, setLine }: { match: Tt
           {holds ? `Bet ${bot.units}U ${over ? "O" : "U"}${line}` : `${over ? "Past" : "Below"} ${bot.limit}: skip`}
         </span>
       </div>
-      {sideAtLine !== null && (
-        <p className="mt-1 text-[11px] text-muted">
-          {over ? "Over" : "Under"} {line} in {sideAtLine}% of all meetings{holds ? "" : ` (needs ${BOT_RULE.minRate}%)`}.
-        </p>
-      )}
+      {lineCheck && <Checks check={lineCheck} />}
     </div>
   );
 }
@@ -775,12 +810,11 @@ function AddAlarm({ match, h2h, all, bot, line }: { match: TtMatch; h2h: H2HMatc
   );
 }
 
-/** "2-1" (won-lost) today, red when cold (2+ games, more lost than won). */
+/** "2-1" (won-lost) against anyone in the hours before the match. */
 function TodayForm({ form }: { form: PlayerForm }) {
   if (!form.played) return <span>no games yet</span>;
-  const cold = form.played >= 2 && form.lost > form.won;
   return (
-    <span className={`tabular ${cold ? "font-semibold text-under" : "text-text"}`}>
+    <span className="tabular text-text">
       {form.won}-{form.lost}
     </span>
   );

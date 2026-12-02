@@ -1,72 +1,92 @@
 import { describe, expect, it } from "vitest";
-import { BOT_RULE, botHoldsAt, botLabel, botPlay, clearFavourite, isCold, limitText, notBotReason, withForm } from "@/lib/tt/bot";
+import { BOT_RULE, botHoldsAt, botLabel, botPlay, clearFavourite, closestSide, limitText, todayH2H, withToday } from "@/lib/tt/bot";
 import type { H2HMatch } from "@/lib/tt/h2h";
 import { statsLine } from "@/lib/alarms/notification-content";
 
-/** Meetings with these total points (newest first); the set scores only need to add up. */
-const meetings = (totals: number[]): H2HMatch[] =>
-  totals.map((t, i) => ({ id: i + 1, time: new Date(Date.UTC(2026, 10, 30 - i)).toISOString(), league: "TT ELITE", aSets: 3, bSets: 0, aPoints: [11, 11, t - 22], bPoints: [0, 0, 0] }));
-const repeat = (total: number, n: number) => Array.from({ length: n }, () => total);
-const form = (won: number, lost: number) => ({ played: won + lost, won, lost });
+const AT = new Date("2026-12-01T12:00:00Z");
+const daysAgo = (d: number) => new Date(AT.getTime() - d * 86_400_000).toISOString();
+let id = 0;
+const meeting = (d: number, aSets: number, bSets: number, aPoints: number[], bPoints: number[]): H2HMatch => ({ id: ++id, time: daysAgo(d), league: "TT ELITE", aSets, bSets, aPoints, bPoints });
+/** Over-type: 3-1, the first two sets split, first set 20 points, 80 in all. */
+const overish = (d: number) => meeting(d, 3, 1, [11, 9, 11, 11], [9, 11, 9, 9]);
+/** Under-type: a 3-0 sweep, first set 15 points, 48 in all. */
+const underish = (d: number) => meeting(d, 3, 0, [11, 11, 11], [4, 5, 6]);
+/** 70 points, no sweep, no split, first set 16. */
+const plain = (d: number) => meeting(d, 3, 1, [11, 11, 9, 11], [5, 6, 11, 6]);
+/** 90 points but a 3-0 sweep without a split (first set 30). */
+const longSweep = (d: number) => meeting(d, 3, 0, [16, 16, 16], [14, 14, 14]);
+/** `n` meetings, one a day back from yesterday: `pick(i)` decides each (newest first). */
+const series = (n: number, pick: (i: number) => (d: number) => H2HMatch, fromDay = 1) => Array.from({ length: n }, (_, i) => pick(i)(fromDay + i));
 
 describe("bot plays", () => {
-  it("an over with 25+ meetings and 70%+ at 74.5", () => {
-    // 22 of 30 over (73%): 1U, and the over holds 70%+ up to 79.5 (all the overs were 80).
-    const play = botPlay(meetings([...repeat(80, 22), ...repeat(70, 8)]));
-    expect(play).toEqual({ pick: "OVER", line: 74.5, units: 1, rate: 73, meetings: 30, limit: 79.5, formCut: null });
-    expect(botLabel(play!)).toBe("1U O74.5");
+  it("a strong over: 80% in every window, split and O18.5 agree: score 86, 1.5U, up to 79.5", () => {
+    // Every 5th meeting is a 48-point sweep: 80% over everywhere, sweep 20% (neither), split 80% (+3), O18.5 80% (+3).
+    const play = botPlay(series(30, (i) => (i % 5 === 4 ? underish : overish)), AT);
+    expect(play).toMatchObject({ pick: "OVER", line: 74.5, units: 1.5, score: 86, meetings: 30, limit: 79.5, formCut: null });
+    expect(play!.check.support.map((s) => [s.stat, s.value, s.points])).toEqual([
+      ["sweep", 20, 0],
+      ["split", 80, 3],
+      ["firstSetOver", 80, 3],
+    ]);
+    expect(botLabel(play!)).toBe("1.5U O74.5");
     expect(limitText("OVER", 79.5)).toBe("up to 79.5");
-  });
-
-  it("stakes 1.5U on an over at 75%+", () => {
-    expect(botPlay(meetings([...repeat(80, 23), ...repeat(70, 7)]))).toMatchObject({ units: 1.5, rate: 77 });
-  });
-
-  it("an over holds up to the last line still at 70%+; past it, it's no longer a bot play", () => {
-    // 74.5 and 75.5: 22/30 (73%); 76.5 and 77.5: 21/30 (70%); 78.5: 0%.
-    const play = botPlay(meetings([...repeat(78, 21), 76, ...repeat(70, 8)]));
-    expect(play?.limit).toBe(77.5);
-    expect(botHoldsAt(play, 77.5)).toBe(true);
+    expect(botHoldsAt(play, 79.5)).toBe(true);
     expect(botHoldsAt(play, 72.5)).toBe(true);
-    expect(botHoldsAt(play, 78.5)).toBe(false);
-    expect(botHoldsAt(null, 74.5)).toBe(false);
+    expect(botHoldsAt(play, 80.5)).toBe(false);
   });
 
-  it("an under the other way round, at 1U at most, down to the lowest line still 70%+ under", () => {
-    // 23 of 30 under (77%), but unders stay 1U. Under 74.5 down to 70.5 (the unders were 70).
-    const play = botPlay(meetings([...repeat(70, 23), ...repeat(80, 7)]));
-    expect(play).toEqual({ pick: "UNDER", line: 74.5, units: BOT_RULE.underMaxUnits, rate: 77, meetings: 30, limit: 70.5, formCut: null });
-    expect(botLabel(play!)).toBe("1U U74.5");
-    expect(limitText("UNDER", 70.5)).toBe("down to 70.5");
-    expect(botHoldsAt(play, 70.5)).toBe(true);
-    expect(botHoldsAt(play, 78.5)).toBe(true);
-    expect(botHoldsAt(play, 69.5)).toBe(false);
+  it("a strong under the other way round: a high sweep rate, low split and O18.5 all agree; 1U at most, down to 48.5", () => {
+    const play = botPlay(series(30, (i) => (i % 5 === 4 ? overish : underish)), AT);
+    expect(play).toMatchObject({ pick: "UNDER", units: BOT_RULE.underMaxUnits, score: 89, limit: 48.5 });
+    expect(limitText("UNDER", 48.5)).toBe("down to 48.5");
+    expect(botHoldsAt(play, 60.5)).toBe(true);
+    expect(botHoldsAt(play, 47.5)).toBe(false);
   });
 
-  it("says why a match isn't one: too few meetings, or neither side strong enough", () => {
-    expect(botPlay(meetings(repeat(80, BOT_RULE.minMeetings - 1)))).toBeNull();
-    expect(notBotReason(meetings(repeat(80, 24)))).toEqual({ kind: "few", meetings: 24 });
-    // 20 of 30 over (67%).
-    const low = meetings([...repeat(80, 20), ...repeat(70, 10)]);
-    expect(botPlay(low)).toBeNull();
-    expect(notBotReason(low)).toEqual({ kind: "rate", pick: "OVER", rate: 67, meetings: 30 });
-    expect(notBotReason(meetings([...repeat(70, 19), ...repeat(80, 11)]))).toEqual({ kind: "rate", pick: "UNDER", rate: 63, meetings: 30 });
-    expect(notBotReason([])).toEqual({ kind: "none" });
+  it("sweep, split and O18.5 make or break the same O/U record", () => {
+    // 70% over in every window but the last 5 (100%): 71.5. With splits, no sweeps and a high O18.5: +9 -> 81, 1.5U.
+    const good = botPlay(series(30, (i) => (i % 10 < 7 ? overish : plain)), AT);
+    expect(good).toMatchObject({ pick: "OVER", score: 81, units: 1.5 });
+    // The overs were long sweeps without a split: sweep 70% (-3), split 0% (-3), O18.5 70% (+3) -> 69: not a bot play.
+    const bad = series(30, (i) => (i % 10 < 7 ? longSweep : plain));
+    expect(botPlay(bad, AT)).toBeNull();
+    expect(closestSide(bad, AT)).toMatchObject({ pick: "OVER", score: 69, ok: false });
   });
 
-  it("meetings without set points don't count", () => {
-    const noPoints = meetings(repeat(80, 30)).map((m, i) => (i < 6 ? { ...m, aPoints: [], bPoints: [] } : m));
-    expect(botPlay(noPoints)).toBeNull();
-    expect(notBotReason(noPoints)).toEqual({ kind: "few", meetings: 24 });
+  it("the past year counts most, but older meetings still count", () => {
+    // 20 over-type meetings this year after 40 plain ones over a year ago.
+    const recent = [...series(20, () => overish), ...series(40, () => plain, 400)];
+    const play = botPlay(recent, AT);
+    // Past year 100% (x35), all 33% (x25), last 50 40% (x15), last 20/10/5 and 6 months 100%: 74.25, +9 -> 83.
+    expect(play).toMatchObject({ pick: "OVER", score: 83 });
+    expect(play!.check.parts.find((p) => p.part === "all")).toMatchObject({ n: 60, rate: 33, weight: 25 });
+  });
+
+  it("needs 15+ meetings in the past year, however good the older ones", () => {
+    const old = [...series(10, () => overish), ...series(50, () => overish, 400)];
+    expect(botPlay(old, AT)).toBeNull();
+    expect(closestSide(old, AT)).toMatchObject({ pick: "OVER", yearMeetings: 10, ok: false });
+    expect(closestSide([], AT)).toBeNull();
+  });
+
+  it("only meetings before the match count, and only ones with every set's points", () => {
+    const later = series(30, () => overish).map((m) => ({ ...m, time: new Date(AT.getTime() + 3_600_000).toISOString() }));
+    expect(botPlay(later, AT)).toBeNull();
+    const noPoints = series(30, () => overish).map((m) => ({ ...m, aPoints: [], bPoints: [] }));
+    expect(botPlay(noPoints, AT)).toBeNull();
   });
 });
 
-describe("today's form", () => {
-  it("cold: 2+ games today and more lost than won", () => {
-    expect(isCold(form(0, 2))).toBe(true);
-    expect(isCold(form(1, 2))).toBe(true);
-    expect(isCold(form(0, 1))).toBe(false);
-    expect(isCold(form(1, 1))).toBe(false);
+describe("today", () => {
+  const sameDay = (hoursBefore: number, homeWon: boolean): H2HMatch => ({
+    ...overish(0),
+    time: new Date(AT.getTime() - hoursBefore * 3_600_000).toISOString(),
+    aSets: homeWon ? 3 : 1,
+    bSets: homeWon ? 1 : 3,
+  });
+
+  it("counts the pair's meetings earlier the same day (Prague time)", () => {
+    expect(todayH2H([sameDay(2, false), sameDay(4, false), sameDay(6, true), overish(3)], AT)).toEqual({ played: 3, home: 1, away: 2 });
   });
 
   it("the clear favourite: odds of 1.50 or shorter, else 70%+ of 10+ H2H wins", () => {
@@ -77,15 +97,14 @@ describe("today's form", () => {
     expect(clearFavourite({ homeOdds: null, awayOdds: null }, 6, 3)).toBeNull();
   });
 
-  it("half stake on an under when the clear favourite is cold today; overs and others unchanged", () => {
-    const under = botPlay(meetings([...repeat(70, 23), ...repeat(80, 7)]));
-    const over = botPlay(meetings([...repeat(80, 23), ...repeat(70, 7)]));
-    const cold = { home: form(0, 2), away: form(3, 0) };
-    expect(withForm(under, "home", cold)).toMatchObject({ units: 0.5, formCut: "home" });
-    expect(withForm(under, "away", cold)).toBe(under);
-    expect(withForm(under, null, cold)).toBe(under);
-    expect(withForm(over, "home", cold)).toBe(over);
-    expect(withForm(null, "home", cold)).toBeNull();
+  it("an under is half stake once the clear underdog has beaten the favourite 2+ times today", () => {
+    const under = botPlay(series(30, (i) => (i % 5 === 4 ? overish : underish)), AT);
+    const over = botPlay(series(30, (i) => (i % 5 === 4 ? underish : overish)), AT);
+    expect(withToday(under, "home", { home: 0, away: 2 })).toMatchObject({ units: 0.5, formCut: "home", underdogWins: 2 });
+    expect(withToday(under, "home", { home: 1, away: 1 })).toBe(under);
+    expect(withToday(under, null, { home: 0, away: 3 })).toBe(under);
+    expect(withToday(over, "home", { home: 0, away: 3 })).toBe(over);
+    expect(withToday(null, "home", { home: 0, away: 3 })).toBeNull();
   });
 });
 

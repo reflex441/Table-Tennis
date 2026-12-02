@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { DEFAULT_LINE, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
-import { BOT_RULE, botPlay, clearFavourite, withForm, type BotPlay, type MatchForm, type PlayerForm } from "./bot";
+import { BOT_RULE, botPlay, clearFavourite, todayH2H, withToday, type BotPlay, type MatchForm, type PlayerForm } from "./bot";
 
 /** The match list (H2H page) and one match's sheet, from the stored BetsAPI matches. */
 
@@ -25,10 +25,12 @@ export interface TtMatch {
   line: number;
   summary: H2HSummary;
   edge: EdgeResult | null;
-  /** A bot play (25+ meetings, 70%+ one side of 74.5): the pick, units and the furthest line it holds at. */
+  /** A bot play (see lib/tt/bot.ts): the pick, units, the checks behind it and the furthest line it holds at. */
   bot: BotPlay | null;
-  /** Each player's games in the hours before this one. */
+  /** Each player's games (any opponent) in the hours before this one. */
   form: MatchForm;
+  /** The two players' meetings earlier today, and how many each won. */
+  today: { played: number; home: number; away: number };
   /** The clear favourite (odds of 1.50 or shorter, else 70%+ of the H2H wins). */
   favourite: "home" | "away" | null;
 }
@@ -146,6 +148,7 @@ async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): 
     const summary = summarize(h2h, line);
     const form = forms.get(r.id) ?? { home: { played: 0, won: 0, lost: 0 }, away: { played: 0, won: 0, lost: 0 } };
     const favourite = clearFavourite(odds, summary.aWins, summary.bWins);
+    const today = todayH2H(h2h, r.time);
     return {
       h2h,
       match: {
@@ -159,8 +162,9 @@ async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): 
         line,
         summary,
         edge: edge(h2h, odds),
-        bot: withForm(botPlay(h2h), favourite, form),
+        bot: withToday(botPlay(h2h, r.time), favourite, today),
         form,
+        today,
         favourite,
       },
     };

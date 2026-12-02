@@ -6,7 +6,7 @@ import { LayoutGrid, Rows3, Swords, TriangleAlert } from "lucide-react";
 import type { TtMatch } from "@/lib/tt/queries";
 import type { SyncStatus } from "@/lib/tt/sync";
 import { americanOdds, type Rate } from "@/lib/tt/h2h";
-import { botLabel, isCold, limitText, type PlayerForm } from "@/lib/tt/bot";
+import { botLabel, limitText, type PlayerForm } from "@/lib/tt/bot";
 import { COMPETITIONS } from "@/lib/leagues";
 import { api } from "@/lib/client-api";
 import { formatTime } from "@/lib/format";
@@ -247,11 +247,11 @@ const viewStore = stored("tt-h2h-view", ["table", "cards"] as const, "table");
 const minStore = stored("tt-h2h-min", ["0", "10", "20"] as const, "0");
 const gamesStore = stored("tt-h2h-games", ["all", "bot"] as const, "all");
 
-/** A player's record today ("2-1 today"), red when cold; nothing before his first game. */
+/** A player's record today ("2-1 today"); nothing before his first game. */
 function FormTag({ form }: { form: PlayerForm }) {
   if (!form.played) return null;
   return (
-    <span className={`shrink-0 text-[10px] font-normal tabular ${isCold(form) ? "text-under" : "text-muted"}`} title="Won-lost in the hours before this match">
+    <span className="shrink-0 text-[10px] font-normal tabular text-muted" title="Won-lost (any opponent) in the hours before this match">
       {form.won}-{form.lost} today
     </span>
   );
@@ -263,7 +263,7 @@ function BotPill({ match: m, className = "" }: { match: TtMatch; className?: str
   return (
     <span
       className={`inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 ${className}`}
-      title={`Bot play: ${m.bot.pick.toLowerCase()} ${m.bot.line} in ${m.bot.rate}% of ${m.bot.meetings} meetings. Bet only while the line is ${m.bot.limit} or ${m.bot.pick === "OVER" ? "lower" : "higher"}.${m.bot.formCut ? " Half stake: the clear favourite has lost more than he's won today." : ""}`}
+      title={`Bot play: score ${m.bot.score}. Bet only while the line is ${m.bot.limit} or ${m.bot.pick === "OVER" ? "lower" : "higher"}.${m.bot.formCut ? ` Half stake: the underdog has beaten the favourite ${m.bot.underdogWins}× today.` : ""}`}
     >
       <span className="rounded-full bg-amber-400 px-1.5 text-[9px] font-bold text-slate-950">BOT</span>
       {botLabel(m.bot)} <span className="font-normal text-amber-200/80">· {limitText(m.bot.pick, m.bot.limit)}</span>
