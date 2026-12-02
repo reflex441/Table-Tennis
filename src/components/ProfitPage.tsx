@@ -497,8 +497,8 @@ function Stat({ label, value, sub, tone }: { label: string; value: string; sub?:
 
 /**
  * Reflex Pong tracker: profit, ROI and win rate of the plays labelled Reflex
- * Pong (the app's own picks), the running total bet by bet and the last 10
- * results. A section of their own: not counted in Bot or Personal.
+ * Pong (the app's own picks) and the running total bet by bet. A section of
+ * their own: not counted in Bot or Personal.
  */
 function ReflexPongCard({ rows, summary, active, onSelect }: { rows: BetRowWithMatch[]; summary: ProfitSummary; active: boolean; onSelect: () => void }) {
   const settled = [...rows].filter((r) => r.result !== "PENDING" && r.profit !== null).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
@@ -511,7 +511,6 @@ function ReflexPongCard({ rows, summary, active, onSelect }: { rows: BetRowWithM
   const x = (i: number) => (points.length > 1 ? (i / (points.length - 1)) * 100 : 0);
   const y = (v: number) => 28 - ((v - lo) / span) * 26;
   const up = run >= 0;
-  const last = settled.slice(-10).reverse();
   return (
     <button
       onClick={onSelect}
@@ -534,18 +533,6 @@ function ReflexPongCard({ rows, summary, active, onSelect }: { rows: BetRowWithM
           <polyline points={points.map((v, i) => `${x(i)},${y(v)}`).join(" ")} fill="none" className={up ? "stroke-over" : "stroke-under"} strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
         </svg>
       ) : null}
-      {last.length > 0 && (
-        <p className="mt-1 flex items-center gap-1 text-[11px] text-muted">
-          Last {last.length}:
-          {last.map((r) => (
-            <span
-              key={r.id}
-              title={`${r.player1} vs ${r.player2}: ${r.result.toLowerCase()}`}
-              className={`inline-block h-2.5 w-2.5 rounded-full ${r.result === "WON" ? "bg-over" : r.result === "LOST" ? "bg-under" : "bg-line"}`}
-            />
-          ))}
-        </p>
-      )}
       <p className="mt-1 text-[11px] text-muted">
         {summary.bets
           ? `${summary.bets} bets · ${summary.pending} pending${summary.avgOdds ? ` · avg odds ${summary.avgOdds.toFixed(2)}` : ""}`
