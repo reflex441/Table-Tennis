@@ -13,25 +13,27 @@ import { DEFAULT_LINE, LINE_MAX, LINE_MIN, firstSetPoints, isSplit, isSweep, tot
  * pairs, the over % moved with sweep -0.92, split +0.77, O18.5 +0.59.
  *
  * The more meetings, the more confident: 20-24 take 4 points off, 25-39
- * take 2, 60-99 add 2, 100+ add 4. Score 70+ (with 20+ meetings, 15+ of
- * them in the past year) is a bot play; an over at
- * 78+ is 1.5U, else 1U; unders are 1U at most. Bookmakers move the line, so a
- * play holds up to a line: the furthest one (higher for an over, lower for an
- * under) still scoring 70+. Past it, it's no longer a bot play.
+ * take 2, 60-99 add 2, 100+ add 4. An over scoring 74+ (with 20+ meetings,
+ * 15+ of them in the past year) is a bot play, 1U. Bookmakers move the line,
+ * so a play holds up to a line: the highest one still scoring 74+. Past it,
+ * it's no longer a bot play.
  *
- * An under is half stake when the clear underdog has already beaten the
- * favourite 2+ times today (a precaution, not proven).
- *
- * Background (899 settled bets, 2 Oct - 1 Dec 2026): the bot's overs with 25+
- * meetings and 70%+ over 74.5 won 68% of 110 picks (+23.5% a unit), and bets
- * placed past the line limit won 38%.
+ * Set from 899 settled bets (2 Oct - 1 Dec 2026), each scored with the H2H as
+ * it was when it was played. The bot's overs scoring 74+ won 66% of 179, +19.5%
+ * a unit (+21% before 9 Nov, +18% after): more profit than any other
+ * threshold (70+: +15.9%, 78+: +14.2%). Without the sweep / split / O18.5
+ * points it fell to +13%, without the meeting points to +14%. Higher scores
+ * didn't win more (79+: +11-16% against +31-37% at 73-78), so it's 1U flat.
+ * Unders lost money at every threshold after 9 November (-7% to -22%), so
+ * they're not bot plays (BOT_RULE.unders turns them back on); bets placed past
+ * the line limit won 38%.
  */
 export const BOT_RULE = {
   line: DEFAULT_LINE,
   /** How much each window's O/U % counts (out of 100): the past year most, the historical hit rate close behind. */
   weights: { year: 30, all: 28, l50: 15, l20: 10, l10: 7, l5: 5, sixMonths: 5 },
   /** Bot play from this score, with this many meetings in all and in the past year. */
-  minScore: 70,
+  minScore: 74,
   minMeetings: 20,
   minYearMeetings: 15,
   /** More meetings, more confidence: points by how many there are (from this many up). */
@@ -42,11 +44,11 @@ export const BOT_RULE = {
     [25, -2],
     [0, -4],
   ] as [number, number][],
-  /** Overs scoring this: 1.5U. */
-  strongScore: 78,
+  /** Flat: higher scores didn't win more. */
   units: 1,
-  strongUnits: 1.5,
-  /** Unders: never more than this. */
+  /** Unders lost money after 9 November at every threshold: off. */
+  unders: false,
+  /** Unders, when on: never more than this. */
   underMaxUnits: 1,
   /** Each supporting stat (past year) that agrees with the pick adds this; each against it takes it off. */
   supportPoints: 3,
@@ -186,13 +188,13 @@ export function checkSide(p: Pools, pick: BotPick, line: number): SideCheck {
 /** The bot play of these meetings (the pair's, as of `at` = the match's start), or null. */
 export function botPlay(matches: H2HMatch[], at: Date): BotPlay | null {
   const p = pools(matches, at);
-  for (const pick of ["OVER", "UNDER"] as const) {
+  for (const pick of BOT_RULE.unders ? (["OVER", "UNDER"] as const) : (["OVER"] as const)) {
     const check = checkSide(p, pick, BOT_RULE.line);
     if (!check.ok) continue;
     const step = pick === "OVER" ? 1 : -1;
     let limit = BOT_RULE.line;
     while (limit + step <= LINE_MAX && limit + step >= LINE_MIN && checkSide(p, pick, limit + step).ok) limit += step;
-    const units = pick === "OVER" ? (check.score! >= BOT_RULE.strongScore ? BOT_RULE.strongUnits : BOT_RULE.units) : Math.min(BOT_RULE.units, BOT_RULE.underMaxUnits);
+    const units = pick === "OVER" ? BOT_RULE.units : Math.min(BOT_RULE.units, BOT_RULE.underMaxUnits);
     return { pick, line: BOT_RULE.line, units, score: check.score!, meetings: p.all.length, check, limit, formCut: null, underdogWins: 0 };
   }
   return null;
@@ -204,6 +206,7 @@ export function closestSide(matches: H2HMatch[], at: Date): SideCheck | null {
   if (!p.all.length) return null;
   const over = checkSide(p, "OVER", BOT_RULE.line);
   const under = checkSide(p, "UNDER", BOT_RULE.line);
+  if (!BOT_RULE.unders) under.ok = false;
   return (over.score ?? 0) >= (under.score ?? 0) ? over : under;
 }
 
@@ -271,9 +274,11 @@ export interface MatchForm {
 
 /**
  * Sweep bot plays: one player won 3-0 in 40%+ of 20+ meetings, and in 40%+ of
- * the last 10 too. 0.5U, saved as a personal sweep (like every sweep).
+ * the last 10 too. Your sweep bets where this held won 49% (+75% a unit, 47
+ * bets, both halves of Oct-Nov) against 30% (+15%) for the rest, so 1U. Saved
+ * as a personal sweep (like every sweep).
  */
-export const SWEEP_RULE = { minMeetings: 20, minRate: 40, recent: 10, minRecentRate: 40, units: 0.5 } as const;
+export const SWEEP_RULE = { minMeetings: 20, minRate: 40, recent: 10, minRecentRate: 40, units: 1 } as const;
 
 export interface SweepSide {
   player: "home" | "away";
@@ -319,6 +324,6 @@ export function sweepPlay(matches: H2HMatch[], at: Date): SweepPlay | null {
  */
 export function unitsAt(play: BotPlay, check: SideCheck | null): number {
   if (!check || check.score === null) return play.units;
-  const base = play.pick === "OVER" ? (check.score >= BOT_RULE.strongScore ? BOT_RULE.strongUnits : BOT_RULE.units) : Math.min(BOT_RULE.units, BOT_RULE.underMaxUnits);
+  const base = play.pick === "OVER" ? BOT_RULE.units : Math.min(BOT_RULE.units, BOT_RULE.underMaxUnits);
   return play.formCut ? base / 2 : base;
 }

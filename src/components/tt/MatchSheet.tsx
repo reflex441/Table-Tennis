@@ -699,6 +699,7 @@ function BotCheck({ match, bot, stake, lineCheck, closest, line, setLine }: { ma
       <div className="mt-3 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
         <span className="font-semibold text-text">Not a bot play</span>
         {closest ? ` · closest: ${closest.pick} ${BOT_RULE.line}` : " · no meetings with points yet"}
+        {closest?.pick === "UNDER" && !BOT_RULE.unders && <span> (unders aren&apos;t bot plays: they lost money after 9 November)</span>}
         {closest && <Checks check={closest} />}
       </div>
     );
@@ -719,7 +720,7 @@ function BotCheck({ match, bot, stake, lineCheck, closest, line, setLine }: { ma
       <p className="mt-1 text-xs text-muted">
         Still a bot play while the bookmaker&apos;s line is {bot.limit} or {over ? "lower" : "higher"}.
         {` Score ${lineCheck?.score ?? bot.score} at ${line}`}
-        {over ? (stake >= BOT_RULE.strongUnits ? ` (${BOT_RULE.strongScore}+): 1.5U.` : bot.units === BOT_RULE.strongUnits ? `: under ${BOT_RULE.strongScore} here, so 1U (1.5U at 74.5).` : ".") : "."}
+        {` (needs ${BOT_RULE.minScore}).`}
       </p>
       {fav && dog && (
         <p className="mt-1 text-xs text-warn">
