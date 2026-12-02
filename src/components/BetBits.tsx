@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Bot, Check, Pencil, RotateCcw, Split, User, X } from "lucide-react";
+import { Bot, Check, Pencil, RotateCcw, Split, Swords, User, X } from "lucide-react";
 import type { MatchDTO } from "@/lib/types";
 import { defaultStake, formatAmount, formatUnits, round2 } from "@/lib/bets/profit";
 import { unitSizeAt } from "@/lib/bets/unit-size";
@@ -15,7 +15,16 @@ export { parseLegs, splitLegs, type LegDraft };
 
 type Result = "PENDING" | "WON" | "LOST" | "VOID";
 
-export function PlayTypeChip({ playType }: { playType: "BOT" | "PERSONAL" }) {
+export function PlayTypeChip({ playType, reflexPong = false }: { playType: "BOT" | "PERSONAL"; reflexPong?: boolean }) {
+  if (reflexPong)
+    return (
+      <span
+        className="chip shrink-0 gap-1 bg-amber-400/20 font-semibold text-amber-200 ring-1 ring-amber-400/50"
+        title={`Reflex Pong play - a bot play from the Matchups page (counts as a ${playType === "BOT" ? "bot" : "personal"} play in Profit)`}
+      >
+        <Swords className="h-3 w-3" /> REFLEX PONG
+      </span>
+    );
   return playType === "BOT" ? (
     <span className="chip gap-1 bg-violet-500/15 text-violet-300 ring-1 ring-violet-400/30" title="Bot play - the screenshot had an OVER / UNDER / SWEEP pick">
       <Bot className="h-3 w-3" /> BOT
@@ -68,7 +77,7 @@ export function ResultChip({ result }: { result: Result }) {
   return <span className={`chip ${RESULT_STYLE[result]}`}>{result === "PENDING" ? "Pending" : result === "WON" ? "Won" : result === "LOST" ? "Lost" : "Void"}</span>;
 }
 
-/** Units of the play: the recorded bet's stake, else what was set at upload (badge units), else 1u (personal: 0.75u). */
+/** Units of the play: the recorded bet's stake, else what was set at upload (badge units), else 1u. */
 export function playUnits(match: Pick<MatchDTO, "bet" | "stakeUnits" | "playType">): number {
   return match.bet?.stake ?? defaultStake(match.stakeUnits, match.playType);
 }

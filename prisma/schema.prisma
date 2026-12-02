@@ -220,6 +220,9 @@ model Match {
   copiedFromUserId String?
   copiedFrom       User?    @relation("copiedFrom", fields: [copiedFromUserId], references: [id], onDelete: SetNull)
   playType         PlayType @default(PERSONAL)
+  /// A Reflex Pong play: added from a bot play on the Matchups page (the app's own picks), labelled apart
+  /// from the bot's and your own; it still counts as a bot (over / under) or personal (sweep) play.
+  reflexPong       Boolean  @default(false)
   /// Stake in units shown on the pick badge ("1U"), if any.
   stakeUnits       Float?
   /// Odds filled in when the match was uploaded (the average odds from Settings if ticked); used as the bet's odds.

@@ -119,7 +119,7 @@ function baseCandidate(m: ExtractedMatch, shot: ScreenshotContext, settings: Set
     edge: numStr(m.edge),
     playType,
     ...defaultBet(settings, playType),
-    // The badge's units, e.g. "1.5U OVER (...)" -> 1.5u (otherwise 1u, or 0.75u for a personal play).
+    // The badge's units, e.g. "1.5U OVER (...)" -> 1.5u (otherwise 1u).
     ...(m.stakeUnits && m.stakeUnits > 0 ? { stakeUnits: String(m.stakeUnits) } : {}),
     reminderMinutes: settings.defaultReminderMinutes,
     confidence: m.confidence,
@@ -129,7 +129,7 @@ function baseCandidate(m: ExtractedMatch, shot: ScreenshotContext, settings: Set
   };
 }
 
-/** Every new match starts at 1u (a personal play at 0.75u), with the average odds when that setting is ticked. */
+/** Every new match starts at 1u (bot or personal), with the average odds when that setting is ticked. */
 function defaultBet(settings: SettingsDTO, playType: "BOT" | "PERSONAL"): { stakeUnits: string; odds: string } {
   return { stakeUnits: String(defaultUnits(playType)), odds: settings.useAverageOdds ? String(settings.averageOdds) : "" };
 }
@@ -229,7 +229,7 @@ export function mergeCandidates(primary: Candidate, secondary: Candidate): Candi
     ouHitRate: (merged.ouHitRate as string | null) ?? "",
     edge: (merged.edge as string | null) ?? "",
     playType: primary.playType === "BOT" || secondary.playType === "BOT" ? "BOT" : "PERSONAL",
-    // A bot play's units (badge, or 1u) beat the 0.75u default of a personal play.
+    // A bot play's units (badge, or 1u) beat the default of a personal play.
     stakeUnits: (primary.playType === "PERSONAL" && sec.playType === "BOT" ? sec.stakeUnits : primary.stakeUnits) || secondary.stakeUnits,
     odds: primary.odds || secondary.odds,
     screenshotIds: Array.from(new Set([...primary.screenshotIds, ...secondary.screenshotIds])),

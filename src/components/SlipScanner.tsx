@@ -178,7 +178,7 @@ export function SlipScanner({ onClose }: { onClose: () => void }) {
       pickText: b.selectionText,
       pointsLine: b.pointsLine !== null ? String(b.pointsLine) : "",
       // Stake in money -> units with your unit size.
-      // (No stake on the slip: 1u, or 0.75u for a personal play.)
+      // (No stake on the slip: 1u.)
       units: b.stake !== null && unitSize > 0 ? String(round2(b.stake / unitSize)) : String(defaultUnits(type)),
       odds: b.odds !== null ? String(b.odds) : "",
       result: b.result,
@@ -191,7 +191,7 @@ export function SlipScanner({ onClose }: { onClose: () => void }) {
     };
   };
 
-  /** Bot <-> Personal for a row; with no stake read from the slip, a default stake moves along (1u <-> 0.75u). */
+  /** Bot <-> Personal for a row; with no stake read from the slip, a default stake moves along (1u either way). */
   const typed = (r: Row, t: Row["playType"]): Row => ({ ...r, playType: t, units: r.parts.length ? r.units : restake(r.units, r.playType, t) });
 
   const { scanning, errors, scan } = useScreenshotScan<ScannedBet>("/api/bets/scan", "no bets found.", (bets) => {

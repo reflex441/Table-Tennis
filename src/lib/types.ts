@@ -67,6 +67,8 @@ export interface MatchDTO {
   createdAt: string;
   screenshotIds: string[];
   playType: "BOT" | "PERSONAL";
+  /** Added from a bot play on the Matchups page (labelled "Reflex Pong play"). */
+  reflexPong: boolean;
   stakeUnits: number | null;
   /** Copied from a tailed account's bet. */
   copiedFrom: { id: string; name: string } | null;

@@ -87,7 +87,7 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
               <MatchNames match={match} />
             </h1>
             <p className="flex items-center gap-2 text-sm text-muted">
-              <PlayTypeChip playType={match.playType} />
+              <PlayTypeChip playType={match.playType} reflexPong={match.reflexPong} />
               {match.competition ?? "Unknown competition"}
             </p>
           </div>

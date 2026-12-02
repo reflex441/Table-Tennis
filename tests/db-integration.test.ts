@@ -104,16 +104,17 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
   });
 
   it("a bot play from the Matchups page keeps the last line it holds at", async () => {
-    const res = await createMatchWithAlarm(prisma, userId, input({ playType: "BOT", stakeUnits: 1.5, pointsLine: 74.5, lineLimit: 77.5 }), new Date("2030-09-21T12:00:00Z"));
+    const res = await createMatchWithAlarm(prisma, userId, input({ playType: "BOT", stakeUnits: 1.5, pointsLine: 74.5, lineLimit: 77.5, reflexPong: true }), new Date("2030-09-21T12:00:00Z"));
     expect(res.status).toBe("created");
     if (res.status !== "created") return;
     const dto = toMatchDTO(res.match);
-    expect(dto).toMatchObject({ playType: "BOT", stakeUnits: 1.5, statistics: { selection: "OVER", pointsLine: 74.5, lineLimit: 77.5 } });
+    expect(dto).toMatchObject({ playType: "BOT", reflexPong: true, stakeUnits: 1.5, statistics: { selection: "OVER", pointsLine: 74.5, lineLimit: 77.5 } });
     // Editing something else keeps it; anything added without one has none.
     const edited = await updateMatch(prisma, userId, res.match.id, { notes: "checked" });
     expect(toMatchDTO(edited).statistics.lineLimit).toBe(77.5);
     const plain = await createMatchWithAlarm(prisma, userId, input({ player1: "Other A", player2: "Other B" }), new Date("2030-09-21T12:00:00Z"));
     expect(plain.status === "created" && toMatchDTO(plain.match).statistics.lineLimit).toBeNull();
+    expect(plain.status === "created" && toMatchDTO(plain.match).reflexPong).toBe(false);
   });
 
   it("prevents duplicate alarms (exact and same players in either order)", async () => {
@@ -226,9 +227,9 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect(won.profit).toBe(1.8);
     expect(won.settledAt).not.toBeNull();
 
-    // Settling a match without a recorded bet records it with the default stake: 0.75u for a personal play.
+    // Settling a match without a recorded bet records it with the default stake: 1u, personal plays too.
     const lost = await updateBet(prisma, userId, personalRes.match.id, { result: "LOST" }, now);
-    expect(lost).toMatchObject({ stake: 0.75, profit: -0.75 });
+    expect(lost).toMatchObject({ stake: 1, profit: -1 });
 
     // Skipping does not record a bet.
     const skipRes = await createMatchWithAlarm(prisma, userId, input({ player1: "X", player2: "Y", startsAt: "2030-09-21T20:00:00Z" }), now);
@@ -239,7 +240,7 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     // Existing bets get their matchups from the stored O/U record (20/9 -> 29).
     expect(rows.every((r) => r.matchups === 29)).toBe(true);
     expect(summarize(rows.filter((r) => r.playType === "BOT")).profit).toBe(1.8);
-    expect(summarize(rows.filter((r) => r.playType === "PERSONAL")).profit).toBe(-0.75);
+    expect(summarize(rows.filter((r) => r.playType === "PERSONAL")).profit).toBe(-1);
     expect((await listBetRows(prisma, userId, { playType: "PERSONAL" })).map((r) => r.matchId)).toEqual([personalRes.match.id]);
 
     // Re-classifying a match moves its bet to the other group.

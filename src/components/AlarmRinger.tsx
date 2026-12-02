@@ -280,7 +280,7 @@ export function AlarmRinger() {
               <MatchNames match={match} />
             </h2>
             <p className="flex items-center gap-1.5 text-sm text-muted">
-              <PlayTypeChip playType={match.playType} />
+              <PlayTypeChip playType={match.playType} reflexPong={match.reflexPong} />
               <span className="truncate">{match.competition ?? "Unknown competition"}</span>
             </p>
           </div>

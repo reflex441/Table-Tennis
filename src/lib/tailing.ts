@@ -162,6 +162,7 @@ export async function copyBets(prisma: PrismaClient, viewerId: string, matchIds:
       edge: m.statistics?.edge ?? null,
       lineLimit: m.statistics?.lineLimit ?? null,
       playType: m.playType,
+      reflexPong: m.reflexPong,
       // Same units as the play (e.g. 1.5u), 1u if none were set.
       stakeUnits: m.stakeUnits && m.stakeUnits > 0 ? m.stakeUnits : 1,
       odds: settings.useAverageOdds ? settings.averageOdds : m.odds,

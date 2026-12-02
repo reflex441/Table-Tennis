@@ -665,7 +665,7 @@ function UnitsSection() {
         <p className="mt-2 text-xs text-muted">
           Example: a +2.5u day = {settings.currency}
           {(2.5 * settings.unitSize).toFixed(2)}. Bot plays default to the stake on the pick badge (&quot;1U OVER&quot; = 1 unit); personal plays default to
-          0.75 units. Raising your unit size later doesn&apos;t change your old bets: they keep what a unit was worth then (below), so what they paid
+          1 unit. Raising your unit size later doesn&apos;t change your old bets: they keep what a unit was worth then (below), so what they paid
           stays the same. Units, ROI and win rate don&apos;t depend on it.
         </p>
         <UnitSizeHistory />
