@@ -19,10 +19,10 @@ const longSweep = (d: number) => meeting(d, 3, 0, [16, 16, 16], [14, 14, 14]);
 const series = (n: number, pick: (i: number) => (d: number) => H2HMatch, fromDay = 1) => Array.from({ length: n }, (_, i) => pick(i)(fromDay + i));
 
 describe("bot plays", () => {
-  it("a strong over: 80% in every window, split and O18.5 agree: score 86, 1.5U, up to 79.5", () => {
+  it("a strong over: 80% in every window, split and O18.5 agree, 30 meetings (-2): score 84, 1.5U, up to 79.5", () => {
     // Every 5th meeting is a 48-point sweep: 80% over everywhere, sweep 20% (neither), split 80% (+3), O18.5 80% (+3).
     const play = botPlay(series(30, (i) => (i % 5 === 4 ? underish : overish)), AT);
-    expect(play).toMatchObject({ pick: "OVER", line: 74.5, units: 1.5, score: 86, meetings: 30, limit: 79.5, formCut: null });
+    expect(play).toMatchObject({ pick: "OVER", line: 74.5, units: 1.5, score: 84, meetings: 30, limit: 79.5, formCut: null });
     expect(play!.check.support.map((s) => [s.stat, s.value, s.points])).toEqual([
       ["sweep", 20, 0],
       ["split", 80, 3],
@@ -37,29 +37,39 @@ describe("bot plays", () => {
 
   it("a strong under the other way round: a high sweep rate, low split and O18.5 all agree; 1U at most, down to 48.5", () => {
     const play = botPlay(series(30, (i) => (i % 5 === 4 ? overish : underish)), AT);
-    expect(play).toMatchObject({ pick: "UNDER", units: BOT_RULE.underMaxUnits, score: 89, limit: 48.5 });
+    expect(play).toMatchObject({ pick: "UNDER", units: BOT_RULE.underMaxUnits, score: 87, limit: 48.5 });
     expect(limitText("UNDER", 48.5)).toBe("down to 48.5");
     expect(botHoldsAt(play, 60.5)).toBe(true);
     expect(botHoldsAt(play, 47.5)).toBe(false);
   });
 
   it("sweep, split and O18.5 make or break the same O/U record", () => {
-    // 70% over in every window but the last 5 (100%): 71.5. With splits, no sweeps and a high O18.5: +9 -> 81, 1.5U.
+    // 70% over in every window but the last 5 (100%): 71.5. Splits, no sweeps, a high O18.5: +9; 30 meetings: -2 -> 79, 1.5U.
     const good = botPlay(series(30, (i) => (i % 10 < 7 ? overish : plain)), AT);
-    expect(good).toMatchObject({ pick: "OVER", score: 81, units: 1.5 });
-    // The overs were long sweeps without a split: sweep 70% (-3), split 0% (-3), O18.5 70% (+3) -> 69: not a bot play.
+    expect(good).toMatchObject({ pick: "OVER", score: 79, units: 1.5 });
+    // The overs were long sweeps without a split: sweep 70% (-3), split 0% (-3), O18.5 70% (+3), 30 meetings (-2) -> 67: not a bot play.
     const bad = series(30, (i) => (i % 10 < 7 ? longSweep : plain));
     expect(botPlay(bad, AT)).toBeNull();
-    expect(closestSide(bad, AT)).toMatchObject({ pick: "OVER", score: 69, ok: false });
+    expect(closestSide(bad, AT)).toMatchObject({ pick: "OVER", score: 67, ok: false });
   });
 
   it("the past year counts most, but older meetings still count", () => {
     // 20 over-type meetings this year after 40 plain ones over a year ago.
     const recent = [...series(20, () => overish), ...series(40, () => plain, 400)];
     const play = botPlay(recent, AT);
-    // Past year 100% (x35), all 33% (x25), last 50 40% (x15), last 20/10/5 and 6 months 100%: 74.25, +9 -> 83.
+    // Past year 100% (x30), all 33% (x28), last 50 40% (x15), last 20/10/5 and 6 months 100%: 72.2, +9, 60 meetings +2 -> 83.
     expect(play).toMatchObject({ pick: "OVER", score: 83 });
-    expect(play!.check.parts.find((p) => p.part === "all")).toMatchObject({ n: 60, rate: 33, weight: 25 });
+    expect(play!.check.parts.find((p) => p.part === "all")).toMatchObject({ n: 60, rate: 33, weight: 28 });
+  });
+
+  it("needs 20+ meetings in all, and the more there are, the more confident", () => {
+    const few = series(19, () => overish);
+    expect(botPlay(few, AT)).toBeNull();
+    expect(closestSide(few, AT)).toMatchObject({ pick: "OVER", meetings: 19, yearMeetings: 19, ok: false });
+    // The same 100% record: 20 meetings -4, 30 -2, 50 0, 80 +2, 120 +4.
+    const points = [20, 30, 50, 80, 120].map((n) => closestSide(series(n, () => overish, 1), AT)!.meetingPoints);
+    expect(points).toEqual([-4, -2, 0, 2, 4]);
+    expect(botPlay(series(20, () => overish), AT)).toMatchObject({ pick: "OVER" });
   });
 
   it("needs 15+ meetings in the past year, however good the older ones", () => {

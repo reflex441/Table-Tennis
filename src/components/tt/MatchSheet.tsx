@@ -669,9 +669,16 @@ function Checks({ check }: { check: SideCheck }) {
             {SUPPORT_NAMES[x.stat]} {x.value ?? "–"}% {x.points > 0 ? `+${x.points}` : x.points < 0 ? x.points : ""}
           </span>
         ))}
+        <span
+          className={`rounded-md px-1.5 py-0.5 tabular ${check.meetingPoints > 0 ? "bg-over/15 text-over" : check.meetingPoints < 0 ? "bg-under/15 text-under" : "bg-panel-2 text-muted"}`}
+          title="More meetings, more confidence: 20-24 -4, 25-39 -2, 40-59 0, 60-99 +2, 100+ +4"
+        >
+          {check.meetings} meetings {check.meetingPoints > 0 ? `+${check.meetingPoints}` : check.meetingPoints < 0 ? check.meetingPoints : ""}
+        </span>
         <span className={check.ok ? "font-semibold text-over" : "text-muted"}>
           Score {check.score ?? "–"} (needs {BOT_RULE.minScore}
-          {check.yearMeetings < BOT_RULE.minYearMeetings ? ` and ${BOT_RULE.minYearMeetings}+ meetings in the past year, has ${check.yearMeetings}` : ""})
+          {check.meetings < BOT_RULE.minMeetings ? `, and ${BOT_RULE.minMeetings}+ meetings: has ${check.meetings}` : ""}
+          {check.yearMeetings < BOT_RULE.minYearMeetings ? `, and ${BOT_RULE.minYearMeetings}+ in the past year: has ${check.yearMeetings}` : ""})
         </span>
       </div>
     </div>

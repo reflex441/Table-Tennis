@@ -12,7 +12,9 @@ import { DEFAULT_LINE, LINE_MAX, LINE_MIN, firstSetPoints, isSplit, isSweep, tot
  * rate and a high O18.5; an under the opposite. They go together: across 317
  * pairs, the over % moved with sweep -0.92, split +0.77, O18.5 +0.59.
  *
- * Score 70+ (with 15+ meetings in the past year) is a bot play; an over at
+ * The more meetings, the more confident: 20-24 take 4 points off, 25-39
+ * take 2, 60-99 add 2, 100+ add 4. Score 70+ (with 20+ meetings, 15+ of
+ * them in the past year) is a bot play; an over at
  * 78+ is 1.5U, else 1U; unders are 1U at most. Bookmakers move the line, so a
  * play holds up to a line: the furthest one (higher for an over, lower for an
  * under) still scoring 70+. Past it, it's no longer a bot play.
@@ -27,10 +29,19 @@ import { DEFAULT_LINE, LINE_MAX, LINE_MIN, firstSetPoints, isSplit, isSweep, tot
 export const BOT_RULE = {
   line: DEFAULT_LINE,
   /** How much each window's O/U % counts (out of 100): the past year most, the historical hit rate close behind. */
-  weights: { year: 35, all: 25, l50: 15, l20: 10, l10: 5, l5: 5, sixMonths: 5 },
-  /** Bot play from this score, with this many meetings in the past year. */
+  weights: { year: 30, all: 28, l50: 15, l20: 10, l10: 7, l5: 5, sixMonths: 5 },
+  /** Bot play from this score, with this many meetings in all and in the past year. */
   minScore: 70,
+  minMeetings: 20,
   minYearMeetings: 15,
+  /** More meetings, more confidence: points by how many there are (from this many up). */
+  meetingPoints: [
+    [100, 4],
+    [60, 2],
+    [40, 0],
+    [25, -2],
+    [0, -4],
+  ] as [number, number][],
   /** Overs scoring this: 1.5U. */
   strongScore: 78,
   units: 1,
@@ -76,8 +87,11 @@ export interface SideCheck {
   line: number;
   parts: PartCheck[];
   support: SupportCheck[];
-  /** The weighted O/U % plus the supporting stats' points. */
+  /** Points for how many meetings there are. */
+  meetingPoints: number;
+  /** The weighted O/U % plus the supporting stats' and the meetings' points. */
   score: number | null;
+  meetings: number;
   yearMeetings: number;
   ok: boolean;
 }
@@ -163,8 +177,10 @@ export function checkSide(p: Pools, pick: BotPick, line: number): SideCheck {
     { stat: "split", value: split, points: lean(split, BOT_RULE.split, true) },
     { stat: "firstSetOver", value: firstSetOver, points: lean(firstSetOver, BOT_RULE.firstSetOver, true) },
   ];
-  const score = base === null ? null : Math.round(base + support.reduce((s, x) => s + x.points, 0));
-  return { pick, line, parts, support, score, yearMeetings: p.year.length, ok: score !== null && score >= BOT_RULE.minScore && p.year.length >= BOT_RULE.minYearMeetings };
+  const meetingPoints = BOT_RULE.meetingPoints.find(([from]) => p.all.length >= from)?.[1] ?? 0;
+  const score = base === null ? null : Math.round(base + support.reduce((s, x) => s + x.points, 0) + meetingPoints);
+  const enough = p.all.length >= BOT_RULE.minMeetings && p.year.length >= BOT_RULE.minYearMeetings;
+  return { pick, line, parts, support, meetingPoints, score, meetings: p.all.length, yearMeetings: p.year.length, ok: score !== null && score >= BOT_RULE.minScore && enough };
 }
 
 /** The bot play of these meetings (the pair's, as of `at` = the match's start), or null. */
