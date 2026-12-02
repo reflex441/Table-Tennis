@@ -437,8 +437,8 @@ function Windows({ h2h, line }: { h2h: H2HMatch[]; line: number }) {
   const rows = useMemo(() => rollingWindows(h2h, line), [h2h, line]);
   const cell = (r: Rate) => (
     <td className="px-2 py-2 text-right tabular">
-      {/* Red under 30%, green over 70%, plain in between. */}
-      <span className={`font-semibold ${r.pct === null ? "text-muted" : r.pct < 30 ? "text-under" : r.pct > 70 ? "text-over" : "text-text"}`}>{r.pct === null ? "–" : `${r.pct}%`}</span>
+      {/* Red under 30%, green at 70% or more, plain in between. */}
+      <span className={`font-semibold ${r.pct === null ? "text-muted" : r.pct < 30 ? "text-under" : r.pct >= 70 ? "text-over" : "text-text"}`}>{r.pct === null ? "–" : `${r.pct}%`}</span>
       <span className="ml-1 text-[10px] text-muted">
         ({r.n}/{r.of})
       </span>

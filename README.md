@@ -49,7 +49,7 @@ The **Matchups** page (`/h2h`) lists the upcoming TT Cup, TT Elite and Czech Lig
 
 - **Head-to-head:** wins each, win rate, total meetings, last played and its points.
 - **Key stats:** a **line slider** (74.5 to start, anywhere from 58.5 to 90.5 (16 either side), with − / + and a button back to 74.5) - O/U %, first set over 18.5, sweep and split rate all follow it.
-- **Rolling windows:** O/U at the line, average points, sweep, split and first set over 18.5 over the last 5 / 10 / 20 / 50 meetings; a % under 30 is red and over 70 green.
+- **Rolling windows:** O/U at the line, average points, sweep, split and first set over 18.5 over the last 5 / 10 / 20 / 50 meetings; a % under 30 is red and 70 or more green.
 - **Spread adjuster:** pick a player and a points handicap (-15.5 to +15.5): how often they covered (points won minus points lost over the match, plus the spread), pushes, the average margin and how the margins were spread out.
 - **Correct score predictor:** how often each player won 3-0, 3-1 and 3-2; the most common result is highlighted.
 - **Moneyline analysis:** one win probability from the bookmaker's odds (margin removed, counts double), all meetings and the last 10 (small samples pulled towards 50%), plus the last 5 results.
