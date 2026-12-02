@@ -26,6 +26,16 @@ export function SelectionBadge({ selection, pointsLine }: { selection: Selection
   return <span className={`chip ${style}`}>{pickText(selection, pointsLine)}</span>;
 }
 
+/** A bot play's last line, "up to 77.5": past it, it's no longer a bot play. */
+export function LineLimitChip({ limit, selection }: { limit: number | null | undefined; selection: Selection | null }) {
+  if (limit == null || selection !== "OVER") return null;
+  return (
+    <span className="chip bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/40" title={`Bot play while the over line is ${limit} or lower; past it, skip it`}>
+      bot play up to {limit}
+    </span>
+  );
+}
+
 /** Thin progress bar for a 0-100 percentage. */
 export function PercentBar({ value, tone = "accent", label }: { value: number | null; tone?: "accent" | "over" | "under" | "edge"; label?: string }) {
   const v = value === null ? 0 : Math.max(0, Math.min(100, Math.abs(value)));

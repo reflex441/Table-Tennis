@@ -7,7 +7,7 @@ import { ArrowLeft, BellRing, CheckCheck, CheckCircle2, Pencil, RotateCcw, Trash
 import type { MatchDTO } from "@/lib/types";
 import { api } from "@/lib/client-api";
 import { formatDateTime, formatDayLabel, formatPct, formatReminder, formatTime } from "@/lib/format";
-import { Countdown, EdgeIndicator, PercentBar, SelectionBadge, StatusBadge } from "./MatchBits";
+import { Countdown, EdgeIndicator, LineLimitChip, PercentBar, SelectionBadge, StatusBadge } from "./MatchBits";
 import { MatchEditor, type MatchFormValues } from "./MatchEditor";
 import { useSettings } from "./SettingsProvider";
 import { useNow } from "./useNow";
@@ -119,8 +119,9 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
           </div>
           <div>
             <dt className="label">Selection</dt>
-            <dd>
+            <dd className="flex flex-wrap items-center gap-1">
               <SelectionBadge selection={s.selection} pointsLine={s.pointsLine} />
+              <LineLimitChip limit={s.lineLimit} selection={s.selection} />
             </dd>
           </div>
           <div>

@@ -116,6 +116,7 @@ export async function getTailProfile(prisma: PrismaClient, viewerId: string, now
         ouStats: m.statistics?.ouStats ?? null,
         ouHitRate: m.statistics?.ouHitRate ?? null,
         edge: m.statistics?.edge ?? null,
+        lineLimit: m.statistics?.lineLimit ?? null,
       },
       copied: onDashboard(m),
     })),
@@ -159,6 +160,7 @@ export async function copyBets(prisma: PrismaClient, viewerId: string, matchIds:
       ouStats: m.statistics?.ouStats ?? null,
       ouHitRate: m.statistics?.ouHitRate ?? null,
       edge: m.statistics?.edge ?? null,
+      lineLimit: m.statistics?.lineLimit ?? null,
       playType: m.playType,
       // Same units as the play (e.g. 1.5u), 1u if none were set.
       stakeUnits: m.stakeUnits && m.stakeUnits > 0 ? m.stakeUnits : 1,

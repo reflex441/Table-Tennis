@@ -249,6 +249,9 @@ model MatchStatistics {
   ouHitRate  Float?
   /// EDGE percentage, -100..100.
   edge       Float?
+  /// Bot plays from the Matchups page: the last total points line the over still holds at
+  /// (past it, it's no longer a bot play). Null for everything else.
+  lineLimit  Float?
 }
 
 /// Join table: which screenshots contributed to a match.

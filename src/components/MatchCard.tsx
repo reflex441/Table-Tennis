@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Pencil, RotateCcw, Trash2, CheckCheck, BellRing, CheckCircle2 } from "lucide-react";
 import type { MatchDTO } from "@/lib/types";
 import { formatDayLabel, formatPct, formatReminder, formatTime } from "@/lib/format";
-import { Countdown, EdgeIndicator, PercentBar, SelectionBadge, StatusBadge } from "./MatchBits";
+import { Countdown, EdgeIndicator, LineLimitChip, PercentBar, SelectionBadge, StatusBadge } from "./MatchBits";
 import { useNow } from "./useNow";
 import { BetPanel, PlacedForm, PlayTypeChip, playUnits } from "./BetBits";
 import { MatchNames } from "./MatchNames";
@@ -98,6 +98,7 @@ export function MatchCard({ match, timezone, actions, highlight }: { match: Matc
           {playUnits(match)}U
         </span>
         <SelectionBadge selection={s.selection} pointsLine={s.pointsLine} />
+        <LineLimitChip limit={s.lineLimit} selection={s.selection} />
         <span className="text-line">|</span>
         <span className="text-muted">
           O/U: <span className="tabular text-text">{s.ouStats ?? "–"}</span>

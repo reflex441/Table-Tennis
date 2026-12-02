@@ -10,7 +10,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { createPrismaStore } from "@/lib/alarms/prisma-store";
 import { dispatchDueAlarms, type PushSender } from "@/lib/alarms/dispatcher";
-import { acknowledgeAlarm, applyDefaultReminder, changeAlarmState, createMatchWithAlarm, listRingingAlarms, updateMatch } from "@/lib/alarms/service";
+import { acknowledgeAlarm, applyDefaultReminder, changeAlarmState, createMatchWithAlarm, listRingingAlarms, toMatchDTO, updateMatch } from "@/lib/alarms/service";
 import { matchInputSchema } from "@/lib/validation/match";
 import { getGeminiApiKey, getSettings, updateSettings } from "@/lib/settings";
 import { createPastBet, deleteBet, updateBet } from "@/lib/bets/service";
@@ -101,6 +101,19 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     if (res.status !== "created") return;
     expect(res.match.alarm?.fireAt.toISOString()).toBe("2030-09-21T17:55:00.000Z");
     expect(res.match.statistics?.edge).toBe(47);
+  });
+
+  it("a bot play from the Matchups page keeps the last line it holds at", async () => {
+    const res = await createMatchWithAlarm(prisma, userId, input({ playType: "BOT", stakeUnits: 1.5, pointsLine: 74.5, lineLimit: 77.5 }), new Date("2030-09-21T12:00:00Z"));
+    expect(res.status).toBe("created");
+    if (res.status !== "created") return;
+    const dto = toMatchDTO(res.match);
+    expect(dto).toMatchObject({ playType: "BOT", stakeUnits: 1.5, statistics: { selection: "OVER", pointsLine: 74.5, lineLimit: 77.5 } });
+    // Editing something else keeps it; anything added without one has none.
+    const edited = await updateMatch(prisma, userId, res.match.id, { notes: "checked" });
+    expect(toMatchDTO(edited).statistics.lineLimit).toBe(77.5);
+    const plain = await createMatchWithAlarm(prisma, userId, input({ player1: "Other A", player2: "Other B" }), new Date("2030-09-21T12:00:00Z"));
+    expect(plain.status === "created" && toMatchDTO(plain.match).statistics.lineLimit).toBeNull();
   });
 
   it("prevents duplicate alarms (exact and same players in either order)", async () => {

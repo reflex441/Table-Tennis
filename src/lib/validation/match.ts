@@ -37,6 +37,8 @@ const statisticsSchema = z.object({
     .transform((v) => v ?? null),
   ouHitRate: z.number().min(0, "0-100").max(100, "0-100").nullish().transform((v) => v ?? null),
   edge: z.number().min(-100, "-100..100").max(100, "-100..100").nullish().transform((v) => v ?? null),
+  /** Bot plays: the last total points line the pick holds at. */
+  lineLimit: z.number().min(0).max(500).nullish().transform((v) => v ?? null),
 });
 
 const isoDate = z.iso.datetime({ offset: true, error: "Start time must be an ISO date-time" });

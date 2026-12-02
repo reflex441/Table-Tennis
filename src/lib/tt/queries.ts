@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { DEFAULT_LINE, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
+import { botPlay, type BotPlay } from "./bot";
 
 /** The match list (H2H page) and one match's sheet, from the stored BetsAPI matches. */
 
@@ -24,6 +25,8 @@ export interface TtMatch {
   line: number;
   summary: H2HSummary;
   edge: EdgeResult | null;
+  /** A bot play (25+ meetings, over 74.5 in 70%+): the pick, units and the last line it holds at. */
+  bot: BotPlay | null;
 }
 
 export interface TtMatchDetail {
@@ -115,6 +118,7 @@ async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): 
         line,
         summary: summarize(h2h, line),
         edge: edge(h2h, odds),
+        bot: botPlay(h2h),
       },
     };
   });

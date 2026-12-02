@@ -93,6 +93,7 @@ export async function createMatchWithAlarm(
             ouStats: input.ouStats,
             ouHitRate: input.ouHitRate,
             edge: input.edge,
+            lineLimit: input.lineLimit,
           },
         },
         alarm: {
@@ -195,7 +196,7 @@ export async function updateMatch(prisma: PrismaClient, userId: string, id: stri
   const selectionChanged = input.selection !== undefined && input.selection !== (existing.statistics?.selection ?? null);
   const playType = input.playType ?? (selectionChanged ? playTypeFor(input.selection, existing.playType) : existing.playType);
 
-  const statsFields = ["selection", "pointsLine", "ouStats", "ouHitRate", "edge"] as const;
+  const statsFields = ["selection", "pointsLine", "ouStats", "ouHitRate", "edge", "lineLimit"] as const;
   const statsUpdate: Record<string, unknown> = {};
   for (const f of statsFields) if (input[f] !== undefined) statsUpdate[f] = input[f];
 
@@ -361,6 +362,7 @@ export function toMatchDTO(m: MatchWithRelations): MatchDTO {
       ouStats: m.statistics?.ouStats ?? null,
       ouHitRate: m.statistics?.ouHitRate ?? null,
       edge: m.statistics?.edge ?? null,
+      lineLimit: m.statistics?.lineLimit ?? null,
     },
     alarm: m.alarm
       ? {

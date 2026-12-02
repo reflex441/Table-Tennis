@@ -11,6 +11,8 @@ export interface MatchStatisticsDTO {
   ouStats: string | null;
   ouHitRate: number | null;
   edge: number | null;
+  /** Bot plays: the last line the over still holds at (bet only at this line or lower). */
+  lineLimit: number | null;
 }
 
 export interface AlarmDTO {

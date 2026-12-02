@@ -13,6 +13,8 @@ export interface NotificationMatch {
     ouStats: string | null;
     ouHitRate: number | null;
     edge: number | null;
+    /** Bot plays: the last line the over still holds at. */
+    lineLimit?: number | null;
   } | null;
 }
 
@@ -40,7 +42,7 @@ function formatPercent(n: number): string {
 export function statsLine(stats: NotificationMatch["statistics"]): string | null {
   if (!stats) return null;
   const parts: string[] = [];
-  if (stats.selection) parts.push(pickText(stats.selection, stats.pointsLine));
+  if (stats.selection) parts.push(pickText(stats.selection, stats.pointsLine) + (stats.lineLimit != null ? ` (bot play up to ${stats.lineLimit})` : ""));
   if (stats.ouStats || stats.ouHitRate !== null) {
     const pct = stats.ouHitRate !== null ? formatPercent(stats.ouHitRate) : null;
     parts.push(`O/U ${[stats.ouStats, pct].filter(Boolean).join(" - ")}`);
