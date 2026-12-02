@@ -215,7 +215,7 @@ function EdgeBar({ match: m }: { match: TtMatch }) {
   );
 }
 
-const edgeTitle = (m: TtMatch) => (m.edge ? `EDGE ${m.edge.side}: H2H ${m.edge.hitRate}% vs bookmaker ${m.edge.implied}% at ${m.odds.totalLine}` : "EDGE needs the bookmaker's line and 5+ meetings");
+const edgeTitle = (m: TtMatch) => (m.edge ? `EDGE ${m.edge.side}: H2H ${m.edge.hitRate}% vs the odds' ${m.edge.implied}%` : "EDGE needs BetsAPI's odds and 5+ meetings");
 
 /** The compact card view: players, odds and start on top, then the numbers that matter most. */
 function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; timezone: string; active: boolean; onOpen: () => void }) {
@@ -340,9 +340,9 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
                   {s.over.n}/{s.over.of - s.over.n} · <Pct r={s.over} colour strong />
                 </span>
               </span>
-              <span className="flex items-center" title="The bookmaker's total points line (the stats use 74.5; change it in the game's sheet)">
-                {label("Book")}
-                <span className="tabular text-muted">{m.odds.totalLine ?? "–"}</span>
+              <span className="flex items-center" title="Average total points of their meetings">
+                {label("Avg")}
+                <span className="tabular text-text">{s.avgPoints ?? "–"}</span>
               </span>
               <span className="flex items-center">
                 {label("Split")}

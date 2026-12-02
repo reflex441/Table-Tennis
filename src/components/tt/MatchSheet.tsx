@@ -270,11 +270,6 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
                       Reset to {DEFAULT_LINE}
                     </button>
                   )}
-                  {match.odds.totalLine !== null && line !== match.odds.totalLine && (
-                    <button className="text-accent hover:underline" onClick={() => setLineClamped(match.odds.totalLine!)}>
-                      Bookmaker&apos;s line ({match.odds.totalLine})
-                    </button>
-                  )}
                 </span>
               </div>
             </div>
@@ -289,7 +284,7 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
                 <span className={`font-semibold ${periodEdge.edge >= 5 ? "text-over" : "text-warn"}`}>
                   EDGE {periodEdge.edge}% {periodEdge.side}
                 </span>{" "}
-                at the bookmaker&apos;s {match.odds.totalLine}: the {periodEdge.side === "OVER" ? "over" : "under"} hit {periodEdge.hitRate}% of these meetings, the odds give it {periodEdge.implied}% (margin removed).
+                from BetsAPI&apos;s odds: the {periodEdge.side === "OVER" ? "over" : "under"} hit {periodEdge.hitRate}% of these meetings, the odds give it {periodEdge.implied}% (margin removed).
               </p>
             )}
             <p className="mt-1 text-[11px] text-muted">Moving the line works out every O/U figure on this sheet again. Average {s.avgPoints ?? "–"} points.</p>
@@ -418,7 +413,8 @@ function Windows({ h2h, line }: { h2h: H2HMatch[]; line: number }) {
   const rows = useMemo(() => rollingWindows(h2h, line), [h2h, line]);
   const cell = (r: Rate) => (
     <td className="px-2 py-2 text-right tabular">
-      <span className={`font-semibold ${r.pct !== null && r.pct >= 60 ? "text-text" : "text-muted"}`}>{r.pct === null ? "–" : `${r.pct}%`}</span>
+      {/* Red under 30%, green over 70%, plain in between. */}
+      <span className={`font-semibold ${r.pct === null ? "text-muted" : r.pct < 30 ? "text-under" : r.pct > 70 ? "text-over" : "text-text"}`}>{r.pct === null ? "–" : `${r.pct}%`}</span>
       <span className="ml-1 text-[10px] text-muted">
         ({r.n}/{r.of})
       </span>
@@ -637,7 +633,10 @@ function AddAlarm({ match, h2h, line }: { match: TtMatch; h2h: H2HMatch[]; line:
   const add = async () => {
     const s = summarize(h2h, line);
     const pick = s.over.pct === null || s.over.pct === 50 ? null : s.over.pct > 50 ? "OVER" : "UNDER";
-    const pickOdds = pick === "OVER" ? match.odds.overOdds : pick === "UNDER" ? match.odds.underOdds : null;
+    // BetsAPI's over/under odds are for its own line, so they only go with a pick at that exact line.
+    const atBookLine = match.odds.totalLine !== null && line === match.odds.totalLine;
+    const pickOdds = !atBookLine ? null : pick === "OVER" ? match.odds.overOdds : pick === "UNDER" ? match.odds.underOdds : null;
+    const e = atBookLine ? edge(h2h, match.odds) : null;
     const send = (allowSimilar: boolean) =>
       api<{ results: { status: string; message?: string }[] }>("/api/matches", {
         method: "POST",
@@ -657,7 +656,7 @@ function AddAlarm({ match, h2h, line }: { match: TtMatch; h2h: H2HMatch[]; line:
               pointsLine: pick ? line : null,
               ouStats: s.over.of ? `${s.over.n}/${s.over.of - s.over.n}` : null,
               ouHitRate: s.over.pct,
-              edge: match.edge && match.edge.side === pick && line === match.odds.totalLine ? match.edge.edge : null,
+              edge: e && e.side === pick ? e.edge : null,
               stakeUnits: null,
               odds: pickOdds ?? (settings.useAverageOdds ? settings.averageOdds : null),
             },

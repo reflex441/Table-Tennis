@@ -75,23 +75,33 @@ export async function getLeaderboard(
   opts: { currentUserId: string; playType?: "BOT" | "PERSONAL"; minBets?: number; limit?: number },
 ): Promise<Leaderboard> {
   const minBets = opts.minBets ?? LEADERBOARD_MIN_BETS;
-  const typeFilter = opts.playType ? Prisma.sql`AND m."playType" = ${opts.playType}::"PlayType"` : Prisma.empty;
+  // The settled bets to count. "All" counts whole bets; Bot / Personal count each pick of a
+  // split bet on its own (a bot UNDER + a personal SWEEP is one of each), like the Profit page.
+  const source = opts.playType
+    ? Prisma.sql`
+        SELECT m."userId", b."result", b."stake", b."profit", m."playType"
+          FROM "Bet" b JOIN "Match" m ON m."id" = b."matchId"
+         WHERE NOT EXISTS (SELECT 1 FROM "BetLeg" l WHERE l."betId" = b."id")
+        UNION ALL
+        SELECT m."userId", l."result", l."stake", l."profit", COALESCE(l."playType", m."playType")
+          FROM "BetLeg" l JOIN "Bet" b ON b."id" = l."betId" JOIN "Match" m ON m."id" = b."matchId"`
+    : Prisma.sql`SELECT m."userId", b."result", b."stake", b."profit", m."playType" FROM "Bet" b JOIN "Match" m ON m."id" = b."matchId"`;
+  const typeFilter = opts.playType ? Prisma.sql`AND p."playType" = ${opts.playType}::"PlayType"` : Prisma.empty;
   const raw = await prisma.$queryRaw<RawRow[]>(Prisma.sql`
     SELECT u."id" AS "userId",
            u."name" AS "name",
            u."email" AS "email",
            u."avatarUpdatedAt" AS "avatarUpdatedAt",
            COUNT(*)::int AS "bets",
-           COUNT(*) FILTER (WHERE b."result" = 'WON')::int AS "won",
-           COUNT(*) FILTER (WHERE b."result" = 'LOST')::int AS "lost",
-           SUM(CASE WHEN b."result" <> 'VOID' THEN b."stake" ELSE 0 END)::float8 AS "staked",
-           SUM(b."profit")::float8 AS "profit",
+           COUNT(*) FILTER (WHERE p."result" = 'WON')::int AS "won",
+           COUNT(*) FILTER (WHERE p."result" = 'LOST')::int AS "lost",
+           SUM(CASE WHEN p."result" <> 'VOID' THEN p."stake" ELSE 0 END)::float8 AS "staked",
+           SUM(p."profit")::float8 AS "profit",
            COALESCE(BOOL_AND(s."showOnLeaderboard"), true) AS "visible"
-      FROM "Bet" b
-      JOIN "Match" m ON m."id" = b."matchId"
-      JOIN "User" u ON u."id" = m."userId"
+      FROM (${source}) p
+      JOIN "User" u ON u."id" = p."userId"
       LEFT JOIN "Settings" s ON s."userId" = u."id"
-     WHERE b."result" <> 'PENDING' AND b."profit" IS NOT NULL ${typeFilter}
+     WHERE p."result" <> 'PENDING' AND p."profit" IS NOT NULL ${typeFilter}
      GROUP BY u."id", u."name", u."email", u."avatarUpdatedAt"`);
 
   const always = alwaysShownEmails();

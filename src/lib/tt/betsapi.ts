@@ -186,6 +186,8 @@ export function createBetsApi(opts: { token?: string; fetchImpl?: typeof fetch; 
   if (!token) return null;
   const hosts = opts.hosts ?? (process.env.BETSAPI_BASE_URL ? [process.env.BETSAPI_BASE_URL.replace(/\/$/, "")] : HOSTS);
   const doFetch = opts.fetchImpl ?? fetch;
+  // Busy pages can be slow; the sync stops starting new requests after its 20 s budget anyway.
+  const timeoutMs = opts.timeoutMs ?? 20_000;
   let remaining: number | null = null;
   let used = 0;
 
@@ -196,7 +198,7 @@ export function createBetsApi(opts: { token?: string; fetchImpl?: typeof fetch; 
     for (const host of hosts) {
       try {
         used++;
-        const res = await doFetch(`${host}${path}?${query}`, { signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000), cache: "no-store" });
+        const res = await doFetch(`${host}${path}?${query}`, { signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
         const left = Number(res.headers.get("x-ratelimit-remaining"));
         if (res.headers.has("x-ratelimit-remaining") && Number.isFinite(left)) remaining = left;
         if (res.status === 401 || res.status === 403) throw new BetsApiError("BetsAPI refused the token - check BETSAPI_TOKEN and that your package covers table tennis.", res.status);
@@ -208,6 +210,10 @@ export function createBetsApi(opts: { token?: string; fetchImpl?: typeof fetch; 
       } catch (err) {
         // A refused token or a used-up limit is the same on every host.
         if (err instanceof BetsApiError && (err.status === 401 || err.status === 403 || err.status === 429)) throw err;
+        // No answer in time: waiting on the other host too would use up the run, so it's tried again next minute.
+        if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+          throw new BetsApiError(`BetsAPI didn't answer within ${Math.round(timeoutMs / 1000)} seconds - it's tried again next minute.`);
+        }
         last = err;
       }
     }

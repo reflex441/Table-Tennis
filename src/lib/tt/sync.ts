@@ -294,21 +294,40 @@ async function backfill(
     });
     const batch = wanted.slice(0, left);
     const raw: unknown[] = [];
-    for (let i = 0; i < batch.length; i += PARALLEL) {
-      const pages = await Promise.all(batch.slice(i, i + PARALLEL).map((r) => api.events("ended", { leagueId: r.league.id, day: state.day, page: r.page })));
+    const arrived = new Set<number>();
+    let failure: unknown = null;
+    for (let i = 0; i < batch.length && !failure; i += PARALLEL) {
+      // Out of time: keep what's in and stop.
+      if (i > 0 && allowance() <= 0) break;
+      const chunk = batch.slice(i, i + PARALLEL);
+      // One slow or failed page doesn't throw away the others.
+      const pages = await Promise.allSettled(chunk.map((r) => api.events("ended", { leagueId: r.league.id, day: state.day, page: r.page })));
       pages.forEach((p, j) => {
-        raw.push(...p.results);
-        state.totals[batch[i + j].league.id] = p.total;
+        if (p.status === "rejected") {
+          failure ??= p.reason;
+          return;
+        }
+        raw.push(...p.value.results);
+        state.totals[chunk[j].league.id] = p.value.total;
+        arrived.add(i + j);
       });
     }
     // One write for the whole batch (parallel writes of the same players could deadlock).
-    await store(raw);
+    if (raw.length) await store(raw);
     for (const l of pending) {
-      const read = batch.filter((r) => r.league.id === l.id).length;
-      if (!read) continue;
-      const next = (state.next[l.id] ?? 1) + read;
-      state.next[l.id] = next > lastPage(l.id) ? 0 : next;
+      // A league's pages go in order: move past the ones that arrived, up to the first that didn't (read again next time).
+      const from = state.next[l.id] ?? 1;
+      let next = from;
+      for (const [k, r] of batch.entries()) {
+        if (r.league.id !== l.id) continue;
+        if (!arrived.has(k)) break;
+        next = r.page + 1;
+      }
+      if (next !== from) state.next[l.id] = next > lastPage(l.id) ? 0 : next;
     }
+    // Saved after every batch, so a later failure loses nothing.
+    await setState(prisma, "backfill", JSON.stringify(state));
+    if (failure) throw failure;
   }
   await setState(prisma, "backfill", JSON.stringify(state));
   return state.day;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { followedLeague, needsSetScores, parseEvent, parseOdds } from "@/lib/tt/betsapi";
+import { createBetsApi, followedLeague, needsSetScores, parseEvent, parseOdds } from "@/lib/tt/betsapi";
 import {
   americanOdds,
   correctScores,
@@ -82,6 +82,29 @@ describe("BetsAPI table tennis data", () => {
     expect(parseEvent({ ...SAMPLE, sport_id: "1" })).toBeNull();
     expect(parseEvent({ ...SAMPLE, home: { id: "x", name: "" } })).toBeNull();
     expect(parseEvent(null)).toBeNull();
+  });
+
+  it("a request with no answer in time gives a clear message and doesn't wait on the backup host too", async () => {
+    const hosts: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      hosts.push(new URL(url).host);
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    }) as unknown as typeof fetch;
+    const api = createBetsApi({ token: "t", hosts: ["https://a.example", "https://b.example"], fetchImpl, timeoutMs: 5000 })!;
+    await expect(api.events("ended", { leagueId: 1, day: "20261127" })).rejects.toThrow("BetsAPI didn't answer within 5 seconds - it's tried again next minute.");
+    expect(hosts).toEqual(["a.example"]);
+  });
+
+  it("a host that can't be reached falls back to the other one", async () => {
+    const hosts: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      hosts.push(new URL(url).host);
+      if (hosts.length === 1) throw new TypeError("fetch failed");
+      return new Response(JSON.stringify({ success: 1, results: [], pager: { total: 0 } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const api = createBetsApi({ token: "t", hosts: ["https://a.example", "https://b.example"], fetchImpl })!;
+    expect(await api.events("ended", { leagueId: 1 })).toEqual({ results: [], total: 0 });
+    expect(hosts).toEqual(["a.example", "b.example"]);
   });
 
   it("reads pre-match odds: winner and total points line, newest before the start", () => {

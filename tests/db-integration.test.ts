@@ -29,7 +29,7 @@ import { createResetKey, resetPasswordWithKey } from "@/lib/auth/password-reset"
 import { rateLimited } from "@/lib/auth/rate-limit";
 import { storeEvents, syncStatus, syncTableTennis } from "@/lib/tt/sync";
 import { getMatchDetail, listUpcoming } from "@/lib/tt/queries";
-import type { BetsApi, ParsedOdds } from "@/lib/tt/betsapi";
+import { BetsApiError, type BetsApi, type ParsedOdds } from "@/lib/tt/betsapi";
 import { copyBets, getTailProfile, getTailedAccount } from "@/lib/tailing";
 import { setAvatar, toPublicUser } from "@/lib/auth/accounts";
 import { capitalizeStoredCompetitions, shortenStoredPlayerNames } from "@/lib/matching/tidy-names";
@@ -424,6 +424,40 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect((await getLeaderboard(prisma, { currentUserId: ann, minBets: 3 })).byProfit.map((r) => r.name)).toEqual(["Cat", "Ann"]);
     expect((await getLeaderboard(prisma, { currentUserId: ann, minBets: 1, playType: "PERSONAL" })).byProfit.map((r) => r.name)).toEqual(["Ann"]);
     expect((await getLeaderboard(prisma, { currentUserId: ann })).minBets).toBe(100);
+
+    // A split bet on a bot match: a bot UNDER (+1u) and a personal SWEEP (-0.5u). Each tab counts its own pick.
+    await prisma.match.create({
+      data: {
+        userId: cat,
+        player1: "Split",
+        player2: "Bet",
+        startsAt: new Date(Date.UTC(2030, 1, 1)),
+        timezone: "UTC",
+        dedupeKey: "split-1",
+        playType: "BOT",
+        bet: {
+          create: {
+            stake: 1.5,
+            odds: 1.33,
+            result: "WON",
+            profit: 0.5,
+            legs: {
+              create: [
+                { position: 0, selection: "UNDER", stake: 1, odds: 2, result: "WON", profit: 1 },
+                { position: 1, selection: "SWEEP", stake: 0.5, odds: 3, result: "LOST", profit: -0.5, playType: "PERSONAL" },
+              ],
+            },
+          },
+        },
+      },
+    });
+    const all = await getLeaderboard(prisma, { currentUserId: cat, minBets: 1 });
+    expect(all.me).toMatchObject({ bets: 3, profit: 100.5, staked: 3.5 });
+    const bot = await getLeaderboard(prisma, { currentUserId: cat, minBets: 1, playType: "BOT" });
+    expect(bot.me).toMatchObject({ bets: 3, won: 3, profit: 101, staked: 3 });
+    const personal = await getLeaderboard(prisma, { currentUserId: cat, minBets: 1, playType: "PERSONAL" });
+    expect(personal.me).toMatchObject({ bets: 1, lost: 1, profit: -0.5, staked: 0.5 });
+    expect(personal.byProfit.map((r) => r.name)).toEqual(["Ann", "Cat"]);
   });
 
   it("password reset keys: made by the owner for one account, work once and sign it out everywhere", async () => {
@@ -663,6 +697,71 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     const state = JSON.parse((await prisma.ttSync.findUniqueOrThrow({ where: { key: "backfill" } })).value);
     expect(state.day < "20261127").toBe(true);
     expect(state.done).toBe(false);
+  });
+
+  it("table tennis history: a page that times out doesn't lose the pages that arrived", async () => {
+    const now = new Date("2026-12-01T10:00:00Z");
+    const cup = { id: "29128", name: "TT Cup" };
+    const liga = { id: "22742", name: "Czech Liga Pro" };
+    let id = 5000;
+    const match = (lg: { id: string; name: string }, i: number) => ({
+      id: String(id++),
+      sport_id: "92",
+      time: String(Date.parse("2026-11-27T12:00:00Z") / 1000 + i * 60),
+      time_status: "3",
+      league: lg,
+      home: { id: String(1 + (i % 7)), name: `P${1 + (i % 7)}` },
+      away: { id: String(20 + (i % 5)), name: `Q${20 + (i % 5)}` },
+      ss: "3-0",
+      scores: { "1": { home: "11", away: "5" }, "2": { home: "11", away: "6" }, "3": { home: "11", away: "7" } },
+    });
+    // 27 Nov: 120 TT Cup matches (3 pages) and 60 Liga Pro (2 pages).
+    const day = [...Array.from({ length: 120 }, (_, i) => match(cup, i)), ...Array.from({ length: 60 }, (_, i) => match(liga, i))];
+    await prisma.ttSync.createMany({
+      data: [
+        { key: "leagues", value: JSON.stringify([{ id: 29128, league: "TT CUP" }, { id: 22742, league: "CZECH LIGA PRO" }]) },
+        { key: "leaguesAt", value: now.toISOString() },
+        { key: "upcomingAt", value: now.toISOString() },
+        { key: "resultsAt", value: now.toISOString() },
+        { key: "oddsAt", value: now.toISOString() },
+        { key: "backfill", value: JSON.stringify({ day: "20261127", next: {}, totals: {}, done: false }) },
+      ],
+    });
+    let used = 0;
+    let slow = true;
+    const read: string[] = [];
+    const api: BetsApi = {
+      async events(_kind, { leagueId, day: d, page = 1 }) {
+        used++;
+        // TT Cup's page 2 doesn't answer the first time.
+        if (slow && leagueId === 29128 && page === 2) {
+          slow = false;
+          throw new BetsApiError("BetsAPI didn't answer within 20 seconds - it's tried again next minute.");
+        }
+        read.push(`${d}:${leagueId}:${page}`);
+        const list = d === "20261127" ? day.filter((e) => e.league.id === String(leagueId)) : [];
+        return { results: list.slice((page - 1) * 50, page * 50), total: list.length };
+      },
+      view: async () => [],
+      odds: async () => ({ homeOdds: null, awayOdds: null, totalLine: null, overOdds: null, underOdds: null }),
+      remaining: () => 3000,
+      used: () => used,
+    };
+    const first = await syncTableTennis(prisma, { api, now, maxRequests: 30, budgetMs: 60_000 });
+    expect(first.error).toMatch(/didn't answer/);
+    // Everything else that arrived is kept: TT Cup pages 1 and 3 and both Liga Pro pages.
+    expect(await prisma.ttEvent.count()).toBe(50 + 20 + 60);
+    const saved = JSON.parse((await prisma.ttSync.findUniqueOrThrow({ where: { key: "backfill" } })).value);
+    expect(saved).toMatchObject({ day: "20261127", next: { "29128": 2, "22742": 0 } });
+
+    // Next run: from TT Cup's page 2, then on to older days; the error clears.
+    const second = await syncTableTennis(prisma, { api, now, maxRequests: 30, budgetMs: 60_000 });
+    expect(second.error).toBeUndefined();
+    expect(await prisma.ttEvent.count()).toBe(180);
+    expect(read.filter((x) => x === "20261127:29128:2")).toHaveLength(1);
+    expect(read.filter((x) => x === "20261127:22742:1")).toHaveLength(1);
+    expect(JSON.parse((await prisma.ttSync.findUniqueOrThrow({ where: { key: "backfill" } })).value).day < "20261127").toBe(true);
+    expect((await prisma.ttSync.findUniqueOrThrow({ where: { key: "error" } })).value).toBe("");
   });
 
   it("generates and keeps a session secret when SESSION_SECRET is not set", async () => {
