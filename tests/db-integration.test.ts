@@ -10,7 +10,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { createPrismaStore } from "@/lib/alarms/prisma-store";
 import { dispatchDueAlarms, type PushSender } from "@/lib/alarms/dispatcher";
-import { acknowledgeAlarm, applyDefaultReminder, changeAlarmState, createMatchWithAlarm, listRingingAlarms, toMatchDTO, updateMatch } from "@/lib/alarms/service";
+import { acknowledgeAlarm, applyDefaultReminder, changeAlarmState, createMatchWithAlarm, fillStatsFromH2H, listRingingAlarms, toMatchDTO, updateMatch } from "@/lib/alarms/service";
 import { matchInputSchema } from "@/lib/validation/match";
 import { getGeminiApiKey, getSettings, updateSettings } from "@/lib/settings";
 import { createPastBet, deleteBet, updateBet } from "@/lib/bets/service";
@@ -1019,6 +1019,47 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     // Same match twice, or a match that hasn't happened yet, is refused.
     await expect(createPastBet(prisma, userId, { ...base, player1: "Warpas B.", startsAt: "2030-09-20T06:55:00Z", stake: 1, odds: 1.8, result: "WON" }, now)).rejects.toMatchObject({ status: 409 });
     await expect(createPastBet(prisma, userId, { ...base, player1: "Later L.", startsAt: "2030-09-21T13:00:00Z", stake: 1, odds: 1.8, result: "WON" }, now)).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("matches without O/U stats get them from the players' H2H (past bets, by hand, or on request)", async () => {
+    const now = new Date("2030-09-21T12:00:00Z");
+    await prisma.ttPlayer.createMany({ data: [{ id: 801, name: "Pawel Slosarczyk" }, { id: 802, name: "Kacper Adamus" }] });
+    // A 3-1 with `total` points: the home player wins 11-x, loses 9-11, wins 11-y and 11-z.
+    const meeting = (id: number, time: string, total: number, homeId = 801) => {
+      const rest = total - 53;
+      const x = Math.floor(rest / 3);
+      return {
+        id, leagueId: 29128, league: "TT ELITE", time: new Date(time), status: 3, homeId, awayId: homeId === 801 ? 802 : 801, pairLo: 801, pairHi: 802,
+        homeSets: 3, awaySets: 1, homePoints: [11, 9, 11, 11], awayPoints: [x, 11, x, rest - 2 * x],
+      };
+    };
+    // 30 earlier meetings: 21 with 80 points, 9 with 70 (70% over 74.5); then the match itself (70 points), Adamus at home.
+    const rows = Array.from({ length: 30 }, (_, i) => meeting(1000 + i, `2030-08-${String(1 + (i % 28)).padStart(2, "0")}T0${i % 9}:00:00Z`, i < 21 ? 80 : 70));
+    await prisma.ttEvent.createMany({ data: [...rows, meeting(1100, "2030-09-20T11:55:00Z", 70, 802)] });
+    const base = { player1: "Slosarczyk P.", player2: "Adamus K.", competition: "TT Elite", startsAt: "2030-09-20T11:55:00Z", timezone: "Australia/Sydney", stake: 1, odds: 3.33, result: "WON" as const };
+
+    // A past sweep: the O/U record at 74.5 from the 30 meetings before it.
+    const sweep = await createPastBet(prisma, userId, { ...base, playType: "PERSONAL", selection: "SWEEP", pointsLine: null }, now);
+    expect(await prisma.matchStatistics.findUnique({ where: { matchId: sweep.matchId } })).toMatchObject({ ouStats: "21/9", ouHitRate: 70 });
+    expect((await listBetRows(prisma, userId)).find((r) => r.matchId === sweep.matchId)?.matchups).toBe(30);
+    // An over at 80.5: at its own line (none of them went over 80.5).
+    const over = await createPastBet(prisma, userId, { ...base, player1: "Adamus K.", player2: "Slosarczyk P.", startsAt: "2030-09-20T11:56:00Z", playType: "BOT", selection: "OVER", pointsLine: 80.5, odds: 1.85 }, now);
+    expect(await prisma.matchStatistics.findUnique({ where: { matchId: over.matchId } })).toMatchObject({ ouStats: "0/30", ouHitRate: 0 });
+
+    // Added by hand before BetsAPI lists it: found by name, every meeting so far (31, the last one 70 points).
+    const ahead = await createMatchWithAlarm(prisma, userId, input({ player1: "Slosarczyk P.", player2: "Adamus K.", startsAt: "2030-09-22T10:00:00Z", ouStats: null, ouHitRate: null, edge: null }), now);
+    expect(ahead.status === "created" && toMatchDTO(ahead.match).statistics).toMatchObject({ ouStats: "21/10", ouHitRate: 68 });
+    // Stats read from a screenshot stay as they were.
+    const shot = await createMatchWithAlarm(prisma, userId, input({ player1: "Slosarczyk P.", player2: "Adamus K.", startsAt: "2030-09-23T10:00:00Z" }), now);
+    expect(shot.status === "created" && toMatchDTO(shot.match).statistics).toMatchObject({ ouStats: "20/9", ouHitRate: 69 });
+
+    // On request (the match page's "Fill from H2H"); unknown players say so.
+    const unknown = await createMatchWithAlarm(prisma, userId, input({ player1: "Nobody X.", player2: "Adamus K.", startsAt: "2030-09-24T10:00:00Z", ouStats: null, ouHitRate: null }), now);
+    if (unknown.status !== "created") throw new Error("not created");
+    expect(toMatchDTO(unknown.match).statistics.ouStats).toBeNull();
+    await expect(fillStatsFromH2H(prisma, userId, unknown.match.id)).rejects.toMatchObject({ status: 404 });
+    await prisma.match.update({ where: { id: unknown.match.id }, data: { player1: "Slosarczyk P." } });
+    expect(toMatchDTO(await fillStatsFromH2H(prisma, userId, unknown.match.id)).statistics).toMatchObject({ ouStats: "21/10", ouHitRate: 68 });
   });
 
   it("any play can be labelled Reflex Pong by hand: past bets, edits, and the profit rows carry it", async () => {

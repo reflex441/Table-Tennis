@@ -7,6 +7,7 @@ import type { MatchDTO } from "@/lib/types";
 import { personalSweepsAndSpreads, placeBet } from "@/lib/bets/service";
 import { playTypeFor } from "@/lib/selection";
 import { defaultUnits } from "@/lib/bets/profit";
+import { h2hStatsFor, statsOrH2H } from "@/lib/tt/match-stats";
 
 export { ServiceError } from "./service-error";
 import { ServiceError } from "./service-error";
@@ -69,6 +70,8 @@ export async function createMatchWithAlarm(
     : [];
 
   const playType = playTypeFor(input.selection, input.playType ?? (input.selection ? "BOT" : "PERSONAL"));
+  // No O/U stats on it (added by hand, no screenshot): the players' H2H gives them.
+  const ou = await statsOrH2H(prisma, { ...input, startsAt });
   try {
     const match = await prisma.match.create({
       data: {
@@ -91,8 +94,8 @@ export async function createMatchWithAlarm(
           create: {
             selection: input.selection,
             pointsLine: input.pointsLine,
-            ouStats: input.ouStats,
-            ouHitRate: input.ouHitRate,
+            ouStats: ou.ouStats,
+            ouHitRate: ou.ouHitRate,
             edge: input.edge,
             lineLimit: input.lineLimit,
           },
@@ -294,6 +297,22 @@ const CLEAR_RINGING = { ackAt: null, ackAction: null, nextRepeatAt: null, repeat
  * The user confirmed a ringing alarm ("I've placed the bet" or "Skip"):
  * stops the in-app siren and the repeated notifications on every device.
  */
+/** Fill a match's missing O/U stats from its players' H2H (as it was when it was played). */
+export async function fillStatsFromH2H(prisma: PrismaClient, userId: string, id: string): Promise<MatchWithRelations> {
+  const existing = await prisma.match.findFirst({ where: { id, userId }, include: matchInclude });
+  if (!existing) throw new ServiceError("Match not found.", 404, "not_found");
+  const st = await h2hStatsFor(prisma, {
+    player1: existing.player1,
+    player2: existing.player2,
+    startsAt: existing.startsAt,
+    selection: existing.statistics?.selection ?? null,
+    pointsLine: existing.statistics?.pointsLine ?? null,
+  });
+  if (!st) throw new ServiceError("Couldn't find these two players' head-to-head in the BetsAPI matches (check the names and start time).", 404, "no_h2h");
+  const data = { ouStats: st.ouStats, ouHitRate: st.ouHitRate };
+  return prisma.match.update({ where: { id }, data: { statistics: { upsert: { create: data, update: data } } }, include: matchInclude });
+}
+
 export async function acknowledgeAlarm(
   prisma: PrismaClient,
   userId: string,

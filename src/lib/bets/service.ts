@@ -5,6 +5,7 @@ import type { BetInput, BetLegInput, PastBetInput } from "@/lib/validation/match
 import { matchDedupeKey } from "@/lib/matching/dedupe";
 import { canBeBot, playTypeFor, type Selection } from "@/lib/selection";
 import { combineSlipParts } from "./slip-combine";
+import { statsOrH2H } from "@/lib/tt/match-stats";
 import { mergeParts, readParts, sameBet, type StoredPart } from "./slip-parts";
 
 interface Leg {
@@ -193,6 +194,8 @@ export async function createPastBet(
   // Several bets on this pick that settled differently: a split bet (one pick per result).
   const legs = input.legs?.map((l) => ({ selection: input.selection!, stake: round2(l.stake), odds: l.odds ?? null, result: l.result as BetResult, playType: null }));
   const totals = legs ? combineLegs(legs) : null;
+  // No O/U stats typed in: the players' H2H before the match gives them.
+  const ou = await statsOrH2H(prisma, { ...input, startsAt, ouStats: input.ouStats ?? null, ouHitRate: null });
   const match = await prisma.match.create({
     data: {
       userId,
@@ -206,7 +209,7 @@ export async function createPastBet(
       reflexPong: input.reflexPong ?? false,
       stakeUnits: totals?.stake ?? input.stake,
       odds: totals ? null : input.odds,
-      statistics: { create: { selection: input.selection, pointsLine: input.pointsLine, ouStats: input.ouStats ?? null } },
+      statistics: { create: { selection: input.selection, pointsLine: input.pointsLine, ouStats: ou.ouStats, ouHitRate: ou.ouHitRate } },
       // A finished alarm, already confirmed as placed: never rings.
       alarm: {
         create: { reminderMinutes: 0, fireAt: startsAt, nextAttemptAt: startsAt, status: "COMPLETED", completedAt: now, ackAt: now, ackAction: "placed" },

@@ -89,6 +89,12 @@ async function meetings(prisma: PrismaClient, pairs: [number, number][], before:
 
 const pairOf = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)];
 
+/** Every finished meeting of two players before `before`, newest first, with `aId` as player A. */
+export async function pairMeetings(prisma: PrismaClient, aId: number, bId: number, before: Date): Promise<H2HMatch[]> {
+  const pair = pairOf(aId, bId);
+  return ((await meetings(prisma, [pair], before)).get(pair.join(":")) ?? []).map((e) => orient(e, aId));
+}
+
 const eventSelect = {
   id: true,
   time: true,

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { ArrowLeft, BellRing, CheckCheck, CheckCircle2, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowLeft, BellRing, CheckCheck, CheckCircle2, Loader2, Pencil, RotateCcw, Swords, Trash2 } from "lucide-react";
 import type { MatchDTO } from "@/lib/types";
 import { api } from "@/lib/client-api";
 import { formatDateTime, formatDayLabel, formatPct, formatReminder, formatTime } from "@/lib/format";
@@ -73,6 +73,19 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
   };
 
   const [savingRp, setSavingRp] = useState(false);
+  const [fillingStats, setFillingStats] = useState(false);
+  // O/U stats for a match added by hand: from the two players' H2H.
+  const fillStats = async () => {
+    setFillingStats(true);
+    try {
+      const res = await api<{ match: MatchDTO }>(`/api/matches/${match.id}/stats`, { method: "POST" });
+      setMatch(res.match);
+    } catch (err) {
+      notify("No H2H found", err instanceof Error ? err.message : String(err));
+    } finally {
+      setFillingStats(false);
+    }
+  };
   const setReflexPong = async (reflexPong: boolean) => {
     setSavingRp(true);
     try {
@@ -143,9 +156,14 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
           </div>
           <div className="col-span-2">
             <dt className="label">O/U statistics</dt>
-            <dd className="flex items-center gap-2">
+            <dd className="flex flex-wrap items-center gap-2">
               <span className="tabular">{s.ouStats ?? "–"}</span>
               <span className="tabular">{formatPct(s.ouHitRate)}</span>
+              {!s.ouStats && s.ouHitRate === null && (
+                <button type="button" className="btn-ghost px-2 py-0.5 text-xs" disabled={fillingStats} onClick={() => void fillStats()} title="Work them out from the two players' head-to-head before this match">
+                  {fillingStats ? <Loader2 className="h-3 w-3 animate-spin" /> : <Swords className="h-3 w-3" />} Fill from H2H
+                </button>
+              )}
             </dd>
             <dd className="mt-1">
               <PercentBar value={s.ouHitRate} tone={s.selection === "UNDER" ? "under" : "over"} label="O/U hit rate" />
