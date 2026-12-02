@@ -156,8 +156,9 @@ describe("H2H stats", () => {
 
   it("every game starts at a 74.5 line, with a wide slider range", () => {
     expect(DEFAULT_LINE).toBe(74.5);
-    expect(LINE_MIN).toBeLessThanOrEqual(45.5);
-    expect(LINE_MAX).toBeGreaterThanOrEqual(110.5);
+    // 16 either side of 74.5.
+    expect(LINE_MIN).toBe(58.5);
+    expect(LINE_MAX).toBe(90.5);
   });
 
   it("filters the meetings to this year or the last 6 months, in your timezone", () => {

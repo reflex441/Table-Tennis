@@ -35,12 +35,12 @@ describe("bot plays", () => {
     expect(botHoldsAt(play, 80.5)).toBe(false);
   });
 
-  it("a strong under the other way round: a high sweep rate, low split and O18.5 all agree; 1U at most, down to 48.5", () => {
+  it("a strong under the other way round: a high sweep rate, low split and O18.5 all agree; 1U at most, as far down as the slider goes (58.5)", () => {
     const play = botPlay(series(30, (i) => (i % 5 === 4 ? overish : underish)), AT);
-    expect(play).toMatchObject({ pick: "UNDER", units: BOT_RULE.underMaxUnits, score: 87, limit: 48.5 });
-    expect(limitText("UNDER", 48.5)).toBe("down to 48.5");
+    expect(play).toMatchObject({ pick: "UNDER", units: BOT_RULE.underMaxUnits, score: 87, limit: 58.5 });
+    expect(limitText("UNDER", 58.5)).toBe("down to 58.5");
     expect(botHoldsAt(play, 60.5)).toBe(true);
-    expect(botHoldsAt(play, 47.5)).toBe(false);
+    expect(botHoldsAt(play, 57.5)).toBe(false);
   });
 
   it("sweep, split and O18.5 make or break the same O/U record", () => {

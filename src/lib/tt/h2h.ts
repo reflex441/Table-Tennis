@@ -89,8 +89,8 @@ export function summarize(matches: H2HMatch[], line: number): H2HSummary {
 /** Every game's stats start at this total points line (the slider moves it). */
 export const DEFAULT_LINE = 74.5;
 /** The line slider's range. */
-export const LINE_MIN = 40.5;
-export const LINE_MAX = 120.5;
+export const LINE_MIN = 58.5;
+export const LINE_MAX = 90.5;
 
 /** The meetings a sheet's numbers are worked out from: all of them, this calendar year, or the last 6 months. */
 export type Period = "all" | "year" | "6m";
