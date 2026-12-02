@@ -5,11 +5,11 @@ import { DateTime } from "luxon";
 import { LayoutGrid, Rows3, Swords, TriangleAlert } from "lucide-react";
 import type { TtMatch } from "@/lib/tt/queries";
 import type { SyncStatus } from "@/lib/tt/sync";
-import { americanOdds, type Rate } from "@/lib/tt/h2h";
+import { UPCOMING_HOURS, UPCOMING_LIMIT, americanOdds, type Rate } from "@/lib/tt/h2h";
 import { botLabel, limitText, type PlayerForm } from "@/lib/tt/bot";
 import { COMPETITIONS } from "@/lib/leagues";
 import { api } from "@/lib/client-api";
-import { formatTime } from "@/lib/format";
+import { formatDayLabel, formatTime } from "@/lib/format";
 import { useSettings } from "../SettingsProvider";
 import { useNotifications } from "../NotificationProvider";
 import { Segmented } from "../Segmented";
@@ -121,12 +121,15 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
       </div>
 
       <SyncNote status={status} />
+      {matches.length >= UPCOMING_LIMIT && (
+        <p className="text-xs text-warn">Showing the first {UPCOMING_LIMIT} matches of the next {UPCOMING_HOURS} hours; later ones appear as these start.</p>
+      )}
 
       {shown.length === 0 ? (
         <p className="card px-4 py-12 text-center text-sm text-muted">
           {inLeague.length > 0 ? (
             <>
-              {games === "bot" ? "No bot plays in the next 12 hours yet." : `None of the ${inLeague.length} upcoming matches have ${min}+ meetings yet.`}{" "}
+              {games === "bot" ? `No bot plays in the next ${UPCOMING_HOURS} hours yet.` : `None of the ${inLeague.length} upcoming matches have ${min}+ meetings yet.`}{" "}
               <button
                 type="button"
                 className="text-accent hover:underline"
@@ -139,7 +142,7 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
               </button>
             </>
           ) : status?.configured ? (
-            "No upcoming matches in the next 12 hours yet - they appear as BetsAPI lists them."
+            `No upcoming matches in the next ${UPCOMING_HOURS} hours yet - they appear as BetsAPI lists them.`
           ) : (
             "No matches yet."
           )}
@@ -247,6 +250,14 @@ const viewStore = stored("tt-h2h-view", ["table", "cards"] as const, "table");
 const minStore = stored("tt-h2h-min", ["0", "10", "20"] as const, "0");
 const gamesStore = stored("tt-h2h-games", ["all", "bot"] as const, "all");
 
+/** "Tomorrow" under the time, for matches not today. */
+function DayTag({ time, timezone }: { time: string; timezone: string }) {
+  const now = useNow();
+  if (!now) return null;
+  const day = formatDayLabel(time, timezone, new Date(now));
+  return day === "Today" ? null : <span className="block text-[10px] font-normal text-amber-200/80">{day}</span>;
+}
+
 /** A player's record today ("2-1 today"); nothing before his first game. */
 function FormTag({ form }: { form: PlayerForm }) {
   if (!form.played) return null;
@@ -339,6 +350,7 @@ function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; tim
           <span className="flex flex-col items-end gap-1 text-xs text-muted">
             <span className="text-sm font-semibold tabular text-text">
               {formatTime(m.time, timezone)}
+              <DayTag time={m.time} timezone={timezone} />
               {m.status === 1 && <span className="ml-1 chip bg-under/20 text-[10px] text-under">LIVE</span>}
             </span>
             <span className="chip bg-panel-2 text-[10px]">{m.league}</span>
@@ -395,6 +407,7 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
         </span>
         <span className="text-right text-sm font-semibold tabular md:text-left">
           {formatTime(m.time, timezone)}
+              <DayTag time={m.time} timezone={timezone} />
           {m.status === 1 && <span className="ml-1 chip bg-under/20 text-[10px] text-under">LIVE</span>}
         </span>
         <span className="hidden text-xs md:block">

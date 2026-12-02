@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
-import { DEFAULT_LINE, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
+import { DEFAULT_LINE, UPCOMING_HOURS, UPCOMING_LIMIT, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
 import { BOT_RULE, botPlay, clearFavourite, sweepPlay, todayH2H, withToday, type BotPlay, type MatchForm, type PlayerForm, type SweepPlay } from "./bot";
 
 /** The match list (H2H page) and one match's sheet, from the stored BetsAPI matches. */
@@ -175,12 +175,12 @@ async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): 
 }
 
 /** Matches starting from 10 minutes ago to `hours` ahead, soonest first. */
-export async function listUpcoming(prisma: PrismaClient, now = new Date(), hours = 12): Promise<TtMatch[]> {
+export async function listUpcoming(prisma: PrismaClient, now = new Date(), hours = UPCOMING_HOURS): Promise<TtMatch[]> {
   const rows = await prisma.ttEvent.findMany({
     where: { status: { in: [0, 1] }, time: { gte: new Date(now.getTime() - 10 * 60_000), lte: new Date(now.getTime() + hours * 3_600_000) } },
     orderBy: [{ time: "asc" }, { id: "asc" }],
     select: eventSelect,
-    take: 300,
+    take: UPCOMING_LIMIT,
   });
   return (await toMatches(prisma, rows, now)).map((m) => m.match);
 }

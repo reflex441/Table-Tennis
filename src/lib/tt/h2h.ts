@@ -86,6 +86,11 @@ export function summarize(matches: H2HMatch[], line: number): H2HSummary {
   };
 }
 
+/** How far ahead the Matchups page lists matches. */
+export const UPCOMING_HOURS = 24;
+/** At most this many (about 400 in 24 hours across the three leagues); the page says so if it's reached. */
+export const UPCOMING_LIMIT = 1000;
+
 /** Every game's stats start at this total points line (the slider moves it). */
 export const DEFAULT_LINE = 74.5;
 /** The line slider's range. */

@@ -18,7 +18,8 @@ export const HISTORY_DAYS = 730;
 const UPCOMING_EVERY_MS = 5 * 60_000;
 const RESULTS_EVERY_MS = 10 * 60_000;
 const ODDS_EVERY_MS = 10 * 60_000;
-const LEAGUES_EVERY_MS = 24 * 3_600_000;
+/** Looked up again every hour, so a new league id (BetsAPI sometimes adds one) is followed the same hour. */
+const LEAGUES_EVERY_MS = 3_600_000;
 const PRUNE_EVERY_MS = 3_600_000;
 /** Odds are read for matches starting within this long. */
 const ODDS_AHEAD_MS = 4 * 3_600_000;
@@ -186,7 +187,7 @@ export async function syncTableTennis(
 /**
  * The BetsAPI league ids of TT Cup, TT Elite and Czech Liga Pro: from
  * BETSAPI_LEAGUE_IDS when set, else found in the upcoming matches of all
- * table tennis (these leagues play all day), once a day. Leagues found before
+ * table tennis (these leagues play all day), every hour. Leagues found before
  * are kept.
  */
 async function ensureLeagues(prisma: PrismaClient, api: BetsApi, now: Date): Promise<LeagueRef[]> {
