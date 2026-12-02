@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOT_RULE, botHoldsAt, botLabel, botPlay, clearFavourite, closestSide, limitText, sweepPlay, sweepSides, todayH2H, withToday } from "@/lib/tt/bot";
+import { BOT_RULE, botHoldsAt, checkSide, pools, unitsAt, botLabel, botPlay, clearFavourite, closestSide, limitText, sweepPlay, sweepSides, todayH2H, withToday } from "@/lib/tt/bot";
 import type { H2HMatch } from "@/lib/tt/h2h";
 import { statsLine } from "@/lib/alarms/notification-content";
 
@@ -84,6 +84,23 @@ describe("bot plays", () => {
     expect(botPlay(later, AT)).toBeNull();
     const noPoints = series(30, () => overish).map((m) => ({ ...m, aPoints: [], bPoints: [] }));
     expect(botPlay(noPoints, AT)).toBeNull();
+  });
+});
+
+describe("stake at the bookmaker's line", () => {
+  it("an over drops from 1.5U to 1U once it scores under 78 at that line", () => {
+    // In every 10: seven 82-point meetings, one of 80, two 48-point sweeps. Over 74.5: 80% (score 84, 1.5U);
+    // over 80.5: 70% (score 76: still a bot play, but 1U).
+    const ms = series(30, (i) => (i % 10 < 7 ? (d: number) => meeting(d, 3, 1, [11, 9, 11, 13], [9, 11, 9, 9]) : i % 10 === 7 ? overish : underish));
+    const play = botPlay(ms, AT)!;
+    expect(play.units).toBe(1.5);
+    const p = pools(ms, AT);
+    expect(unitsAt(play, checkSide(p, "OVER", 74.5))).toBe(1.5);
+    const at80 = checkSide(p, "OVER", 80.5);
+    expect(at80.ok).toBe(true);
+    expect(at80.score!).toBeLessThan(BOT_RULE.strongScore);
+    expect(unitsAt(play, at80)).toBe(1);
+    expect(unitsAt({ ...play, formCut: "home" }, at80)).toBe(0.5);
   });
 });
 

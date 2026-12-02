@@ -310,3 +310,15 @@ export function sweepPlay(matches: H2HMatch[], at: Date): SweepPlay | null {
   const ok = sides.filter((s) => s.rate >= SWEEP_RULE.minRate && s.recentRate >= SWEEP_RULE.minRecentRate).sort((a, b) => b.rate - a.rate);
   return ok.length ? { ...ok[0], units: SWEEP_RULE.units, meetings } : null;
 }
+
+/**
+ * The stake at the bookmaker's line: an over is 1.5U only while it still
+ * scores 78+ at that line (1U otherwise), unders 1U at most, halved when the
+ * underdog has beaten the favourite 2+ times today. `check` is this side at
+ * that line.
+ */
+export function unitsAt(play: BotPlay, check: SideCheck | null): number {
+  if (!check || check.score === null) return play.units;
+  const base = play.pick === "OVER" ? (check.score >= BOT_RULE.strongScore ? BOT_RULE.strongUnits : BOT_RULE.units) : Math.min(BOT_RULE.units, BOT_RULE.underMaxUnits);
+  return play.formCut ? base / 2 : base;
+}

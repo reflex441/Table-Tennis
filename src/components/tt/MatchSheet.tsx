@@ -21,7 +21,7 @@ import {
   type Period,
   type Rate,
 } from "@/lib/tt/h2h";
-import { BOT_RULE, PART_NAMES, SUPPORT_NAMES, SWEEP_RULE, botHoldsAt, botPlay, checkSide, closestSide, limitText, pools, sweepSides, todayH2H, withToday, type BotPlay, type PlayerForm, type SideCheck } from "@/lib/tt/bot";
+import { BOT_RULE, PART_NAMES, SUPPORT_NAMES, SWEEP_RULE, botHoldsAt, botPlay, checkSide, closestSide, unitsAt, limitText, pools, sweepSides, todayH2H, withToday, type BotPlay, type PlayerForm, type SideCheck } from "@/lib/tt/bot";
 import { api } from "@/lib/client-api";
 import { useSettings } from "../SettingsProvider";
 
@@ -162,6 +162,8 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
   // The checks at the line set (so moving it shows what changes), or what a non-bot-play is missing.
   const lineCheck = useMemo(() => (bot ? checkSide(pools(all, at), bot.pick, line) : null), [bot, all, at, line]);
   const closest = useMemo(() => (bot ? null : closestSide(all, at)), [bot, all, at]);
+  // The stake at the line set: 1.5U only while it still scores 78+ there.
+  const stake = bot ? unitsAt(bot, lineCheck) : null;
   const a = match.home.name;
   const b = match.away.name;
   const start = DateTime.fromISO(match.time).setZone(tz);
@@ -222,9 +224,9 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
         )}
       </div>
 
-      {detail && all.length > 0 && <BotCheck match={match} bot={bot} lineCheck={lineCheck} closest={closest} line={line} setLine={setLineClamped} />}
+      {detail && all.length > 0 && <BotCheck match={match} bot={bot} stake={stake ?? 0} lineCheck={lineCheck} closest={closest} line={line} setLine={setLineClamped} />}
 
-      <AddAlarm match={match} h2h={h2h} all={all} bot={bot} line={line} />
+      <AddAlarm match={match} h2h={h2h} all={all} bot={bot} stake={stake ?? 0} line={line} />
 
       {detail && all.length > 0 && <SweepCheck match={match} all={all} at={at} />}
 
@@ -691,7 +693,7 @@ function Checks({ check }: { check: SideCheck }) {
  * Is it a bot play, and is it still one at the bookmaker's line? Set the line
  * (it moves the slider below too) to the one the bookmaker shows.
  */
-function BotCheck({ match, bot, lineCheck, closest, line, setLine }: { match: TtMatch; bot: BotPlay | null; lineCheck: SideCheck | null; closest: SideCheck | null; line: number; setLine: (n: number) => void }) {
+function BotCheck({ match, bot, stake, lineCheck, closest, line, setLine }: { match: TtMatch; bot: BotPlay | null; stake: number; lineCheck: SideCheck | null; closest: SideCheck | null; line: number; setLine: (n: number) => void }) {
   if (!bot) {
     return (
       <div className="mt-3 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
@@ -710,13 +712,14 @@ function BotCheck({ match, bot, lineCheck, closest, line, setLine }: { match: Tt
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex items-center gap-2 text-sm font-semibold">
           <span className="chip bg-amber-400 text-[10px] font-bold text-slate-950">BOT PLAY</span>
-          {bot.units}U {bot.pick}
+          {stake}U {bot.pick}
         </p>
         <p className="text-xs text-amber-200">{limitText(bot.pick, bot.limit)}</p>
       </div>
       <p className="mt-1 text-xs text-muted">
         Still a bot play while the bookmaker&apos;s line is {bot.limit} or {over ? "lower" : "higher"}.
-        {over && bot.units === BOT_RULE.strongUnits ? ` Score ${bot.score} (${BOT_RULE.strongScore}+): 1.5U.` : ` Score ${bot.score}.`}
+        {` Score ${lineCheck?.score ?? bot.score} at ${line}`}
+        {over ? (stake >= BOT_RULE.strongUnits ? ` (${BOT_RULE.strongScore}+): 1.5U.` : bot.units === BOT_RULE.strongUnits ? `: under ${BOT_RULE.strongScore} here, so 1U (1.5U at 74.5).` : ".") : "."}
       </p>
       {fav && dog && (
         <p className="mt-1 text-xs text-warn">
@@ -733,7 +736,7 @@ function BotCheck({ match, bot, lineCheck, closest, line, setLine }: { match: Tt
           <Plus className="h-3.5 w-3.5" />
         </IconButton>
         <span role="status" className={`ml-auto rounded-md px-2 py-1 text-xs font-semibold ${holds ? "bg-over/15 text-over" : "bg-under/15 text-under"}`}>
-          {holds ? `Bet ${bot.units}U ${over ? "O" : "U"}${line}` : `${over ? "Past" : "Below"} ${bot.limit}: skip`}
+          {holds ? `Bet ${stake}U ${over ? "O" : "U"}${line}` : `${over ? "Past" : "Below"} ${bot.limit}: skip`}
         </span>
       </div>
       {lineCheck && <Checks check={lineCheck} />}
@@ -821,7 +824,7 @@ function SweepCheck({ match, all, at }: { match: TtMatch; all: H2HMatch[]; at: D
  * Put the match on the dashboard with its alarm: the players, start, league,
  * the O/U at the line on screen (and the pick it points to), like an upload.
  */
-function AddAlarm({ match, h2h, all, bot, line }: { match: TtMatch; h2h: H2HMatch[]; all: H2HMatch[]; bot: BotPlay | null; line: number }) {
+function AddAlarm({ match, h2h, all, bot, stake, line }: { match: TtMatch; h2h: H2HMatch[]; all: H2HMatch[]; bot: BotPlay | null; stake: number; line: number }) {
   const { settings } = useSettings();
   const [state, setState] = useState<{ busy: boolean; done?: string; error?: string }>({ busy: false });
   // A bot play at this line goes on as one (its units and how far it holds); anything else as a personal play.
@@ -853,7 +856,7 @@ function AddAlarm({ match, h2h, all, bot, line }: { match: TtMatch; h2h: H2HMatc
               ouStats: s.over.of ? `${s.over.n}/${s.over.of - s.over.n}` : null,
               ouHitRate: s.over.pct,
               edge: e && e.side === pick ? e.edge : null,
-              stakeUnits: asBot ? bot.units : null,
+              stakeUnits: asBot ? stake : null,
               lineLimit: asBot ? bot.limit : null,
               odds: pickOdds ?? (settings.useAverageOdds ? settings.averageOdds : null),
             },
@@ -867,7 +870,7 @@ function AddAlarm({ match, h2h, all, bot, line }: { match: TtMatch; h2h: H2HMatc
       if (r.status === "created")
         setState({
           busy: false,
-          done: `Alarm set ${settings.defaultReminderMinutes} min before${asBot ? ` · bot play ${bot.units}U ${bot.pick} ${line}, ${limitText(bot.pick, bot.limit)}` : pick ? ` · ${pick} ${line}` : ""}`,
+          done: `Alarm set ${settings.defaultReminderMinutes} min before${asBot ? ` · bot play ${stake}U ${bot.pick} ${line}, ${limitText(bot.pick, bot.limit)}` : pick ? ` · ${pick} ${line}` : ""}`,
         });
       else setState({ busy: false, error: r.message ?? "Couldn't add it." });
     } catch (err) {
@@ -878,14 +881,14 @@ function AddAlarm({ match, h2h, all, bot, line }: { match: TtMatch; h2h: H2HMatc
     <div className="mt-3">
       <button type="button" className="btn w-full bg-amber-400 py-2.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60" disabled={state.busy || Boolean(state.done)} onClick={() => void add()}>
         {state.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : state.done ? <Check className="h-4 w-4" /> : <BellPlus className="h-4 w-4" />}
-        {state.done ? "Added to your dashboard" : asBot ? `Add alarm · ${bot.units}U ${bot.pick} ${line}` : "Add alarm"}
+        {state.done ? "Added to your dashboard" : asBot ? `Add alarm · ${stake}U ${bot.pick} ${line}` : "Add alarm"}
       </button>
       {state.done && <p className="mt-1 text-center text-[11px] text-over">{state.done}</p>}
       {state.error && <p className="mt-1 text-center text-[11px] text-under">{state.error}</p>}
       {!state.done && !state.error && (
         <p className="mt-1 text-center text-[11px] text-muted">
           {asBot
-            ? `Adds it as a bot play: ${bot.units}U ${bot.pick} ${line}, still one ${limitText(bot.pick, bot.limit)}.`
+            ? `Adds it as a bot play: ${stake}U ${bot.pick} ${line}, still one ${limitText(bot.pick, bot.limit)}.`
             : bot
               ? `${bot.pick === "OVER" ? "Past" : "Below"} ${bot.limit} it isn't a bot play: this adds a personal play with the O/U at ${line}.`
               : "Uses the O/U at the line and period below as the pick (a personal play)."}
