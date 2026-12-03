@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { COMPETITIONS, type Competition } from "@/lib/leagues";
-import { MAX_PAGE, PER_PAGE, createBetsApi, followedLeague, needsSetScores, parseEvent, type BetsApi, type ParsedEvent } from "./betsapi";
+import { MAX_PAGE, PER_PAGE, createBetsApi, followedLeague, needsSetScores, parseEvent, unknownEvent, type BetsApi, type ParsedEvent } from "./betsapi";
 
 /**
  * Keeps a copy of TT Cup, TT Elite and Czech Liga Pro matches from BetsAPI, so
@@ -141,7 +141,23 @@ export async function syncTableTennis(
     // Finished matches listed without their set points: read them from the event view (10 at a time).
     const missing = events.filter(needsSetScores);
     for (let i = 0; i < missing.length && room(); i += 10) {
-      const viewed = (await api.view(missing.slice(i, i + 10).map((e) => e.id))).map(parseEvent).filter((e): e is ParsedEvent => e !== null);
+      const ids = missing.slice(i, i + 10).map((e) => e.id);
+      let raw: unknown[] = [];
+      try {
+        raw = await api.view(ids);
+      } catch (err) {
+        if (!unknownEvent(err)) throw err;
+        // One of the ten isn't taken any more: one at a time, skipping that one (it's stored without set points).
+        for (const id of ids) {
+          if (!room()) break;
+          try {
+            raw.push(...(await api.view([id])));
+          } catch (e) {
+            if (!unknownEvent(e)) throw e;
+          }
+        }
+      }
+      const viewed = raw.map(parseEvent).filter((e): e is ParsedEvent => e !== null);
       for (const v of viewed) {
         const at = events.findIndex((e) => e.id === v.id);
         if (at >= 0) events[at] = v;
@@ -279,8 +295,14 @@ async function refreshOdds(prisma: PrismaClient, api: BetsApi, now: Date, room: 
   });
   for (const { id } of soon) {
     if (!room()) break;
-    const o = await api.odds(id);
-    await prisma.ttEvent.update({ where: { id }, data: { ...o, oddsAt: now } });
+    try {
+      const o = await api.odds(id);
+      await prisma.ttEvent.update({ where: { id }, data: { ...o, oddsAt: now } });
+    } catch (err) {
+      if (!unknownEvent(err)) throw err;
+      // BetsAPI doesn't take this match's id any more: checked, so it isn't asked again every minute.
+      await prisma.ttEvent.update({ where: { id }, data: { oddsAt: now } });
+    }
   }
 }
 

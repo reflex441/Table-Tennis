@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createBetsApi, followedLeague, needsSetScores, parseEvent, parseOdds } from "@/lib/tt/betsapi";
+import { createBetsApi, followedLeague, needsSetScores, parseEvent, parseOdds, unknownEvent } from "@/lib/tt/betsapi";
 import {
   americanOdds,
   correctScores,
@@ -92,6 +92,20 @@ describe("BetsAPI table tennis data", () => {
     }) as unknown as typeof fetch;
     const api = createBetsApi({ token: "t", hosts: ["https://a.example", "https://b.example"], fetchImpl, timeoutMs: 5000 })!;
     await expect(api.events("ended", { leagueId: 1, day: "20261127" })).rejects.toThrow("BetsAPI didn't answer within 5 seconds - it's tried again next minute.");
+    expect(hosts).toEqual(["a.example"]);
+  });
+
+  it("BetsAPI's own error (an event id it no longer takes) is tagged and not asked of the other host", async () => {
+    const hosts: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      hosts.push(new URL(url).host);
+      return new Response(JSON.stringify({ success: 0, error: "PARAM_INVALID", error_detail: "event_id" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const api = createBetsApi({ token: "t", hosts: ["https://a.example", "https://b.example"], fetchImpl })!;
+    const err = await api.odds(123).catch((e: unknown) => e);
+    expect(err).toMatchObject({ message: "BetsAPI error: PARAM_INVALID (event_id)", code: "PARAM_INVALID" });
+    expect(unknownEvent(err)).toBe(true);
+    expect(unknownEvent(new Error("BetsAPI error: PARAM_INVALID (event_id)"))).toBe(false);
     expect(hosts).toEqual(["a.example"]);
   });
 

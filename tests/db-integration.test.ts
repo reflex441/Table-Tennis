@@ -787,6 +787,62 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect((await prisma.ttSync.findUniqueOrThrow({ where: { key: "error" } })).value).toBe("");
   });
 
+  it("table tennis: a match id BetsAPI no longer takes (PARAM_INVALID) is skipped, not an error every minute", async () => {
+    const now = new Date("2026-12-01T10:00:00Z");
+    const elite = { id: "29128", name: "TT Elite" };
+    const ev = (id: number, minutes: number, status: string, extra: Record<string, unknown> = {}) => ({
+      id: String(id), sport_id: "92", time: String(now.getTime() / 1000 + minutes * 60), time_status: status, league: elite,
+      home: { id: String(id + 1), name: `Home ${id}` }, away: { id: String(id + 2), name: `Away ${id}` }, ...extra,
+    });
+    const points = { "1": { home: "11", away: "5" }, "2": { home: "11", away: "6" }, "3": { home: "9", away: "11" }, "4": { home: "11", away: "7" } };
+    // Finished today but listed without set points; 9102 is one BetsAPI no longer takes.
+    const ended = [9100, 9102, 9104].map((id, i) => ev(id, -60 - i, "3", { ss: "3-1" }));
+    const upcoming = [ev(9000, 60, "0"), ev(9010, 90, "0")];
+    await prisma.ttSync.createMany({
+      data: [
+        { key: "leagues", value: JSON.stringify([{ id: 29128, league: "TT ELITE" }]) },
+        { key: "leaguesAt", value: now.toISOString() },
+        { key: "backfill", value: JSON.stringify({ day: "20241201", next: {}, totals: {}, done: true }) },
+      ],
+    });
+    const invalid = () => new BetsApiError("BetsAPI error: PARAM_INVALID (event_id)", undefined, "PARAM_INVALID");
+    let used = 0;
+    const views: string[][] = [];
+    const oddsAsked: number[] = [];
+    const api: BetsApi = {
+      async events(kind, { day }) {
+        used++;
+        if (kind === "upcoming") return { results: upcoming, total: upcoming.length };
+        return day === "20261201" ? { results: ended, total: ended.length } : { results: [], total: 0 };
+      },
+      async view(ids) {
+        used++;
+        views.push(ids.map(String));
+        if (ids.includes(9102)) throw invalid();
+        return ended.filter((e) => ids.includes(Number(e.id))).map((e) => ({ ...e, scores: points }));
+      },
+      async odds(id) {
+        used++;
+        oddsAsked.push(id);
+        if (id === 9000) throw invalid();
+        return { homeOdds: 1.8, awayOdds: 2, totalLine: 74.5, overOdds: 1.85, underOdds: 1.85 };
+      },
+      remaining: () => 3000,
+      used: () => used,
+    };
+    const report = await syncTableTennis(prisma, { api, now, maxRequests: 50, budgetMs: 60_000 });
+    expect(report.error).toBeUndefined();
+    // The ten (here three) together, then one at a time: the other two get their set points.
+    expect(views).toEqual([["9100", "9102", "9104"], ["9100"], ["9102"], ["9104"]]);
+    const stored = await prisma.ttEvent.findMany({ where: { id: { in: [9100, 9102, 9104] } }, orderBy: { id: "asc" } });
+    expect(stored.map((e) => [e.id, e.homePoints.length])).toEqual([[9100, 4], [9102, 0], [9104, 4]]);
+    // Odds: the other match gets them; the rejected one is marked checked, so it isn't asked again next minute.
+    expect(oddsAsked).toEqual([9000, 9010]);
+    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 9010 } })).toMatchObject({ homeOdds: 1.8, totalLine: 74.5 });
+    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 9000 } })).toMatchObject({ homeOdds: null, oddsAt: now });
+    expect((await prisma.ttSync.findUniqueOrThrow({ where: { key: "error" } })).value).toBe("");
+  });
+
   it("generates and keeps a session secret when SESSION_SECRET is not set", async () => {
     const saved = process.env.SESSION_SECRET;
     delete process.env.SESSION_SECRET;

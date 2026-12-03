@@ -45,10 +45,20 @@ export interface ParsedOdds {
 }
 
 export class BetsApiError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(
+    message: string,
+    readonly status?: number,
+    /** BetsAPI's own error code, e.g. "PARAM_INVALID". */
+    readonly code?: string,
+  ) {
     super(message);
     this.name = "BetsApiError";
   }
+}
+
+/** BetsAPI no longer takes this event id (e.g. a match it removed): skip that match, don't fail the run. */
+export function unknownEvent(err: unknown): boolean {
+  return err instanceof BetsApiError && err.code === "PARAM_INVALID" && /event_id/i.test(err.message);
 }
 
 /**
@@ -205,11 +215,15 @@ export function createBetsApi(opts: { token?: string; fetchImpl?: typeof fetch; 
         if (res.status === 429) throw new BetsApiError("BetsAPI's hourly request limit is used up.", 429);
         if (!res.ok) throw new BetsApiError(`BetsAPI returned ${res.status}`, res.status);
         const body = (await res.json()) as Record<string, unknown>;
-        if (Number(body.success) !== 1) throw new BetsApiError(`BetsAPI error: ${str(body.error) || "unknown"}${body.error_detail ? ` (${str(body.error_detail)})` : ""}`);
+        if (Number(body.success) !== 1) {
+          throw new BetsApiError(`BetsAPI error: ${str(body.error) || "unknown"}${body.error_detail ? ` (${str(body.error_detail)})` : ""}`, undefined, str(body.error) || undefined);
+        }
         return body;
       } catch (err) {
         // A refused token or a used-up limit is the same on every host.
         if (err instanceof BetsApiError && (err.status === 401 || err.status === 403 || err.status === 429)) throw err;
+        // So is an answer with BetsAPI's own error (e.g. PARAM_INVALID).
+        if (err instanceof BetsApiError && err.code) throw err;
         // No answer in time: waiting on the other host too would use up the run, so it's tried again next minute.
         if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
           throw new BetsApiError(`BetsAPI didn't answer within ${Math.round(timeoutMs / 1000)} seconds - it's tried again next minute.`);
