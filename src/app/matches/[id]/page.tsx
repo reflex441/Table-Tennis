@@ -14,7 +14,8 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
   if (!match) notFound();
   return (
     <Suspense>
-      <MatchDetail initial={match} />
+      {/* Keyed: after combining two entries, the page moves to the other one and starts afresh. */}
+      <MatchDetail key={match.id} initial={match} />
     </Suspense>
   );
 }

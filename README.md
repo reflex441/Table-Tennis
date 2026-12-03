@@ -349,6 +349,7 @@ Gemini only **transcribes** the time text it sees. All date arithmetic is done b
 - **Uploads:** an identical image (same SHA-256 hash) reuses the existing screenshot and its scan, so Gemini isn't called again unless you click *Rescan*.
 - **Scanning:** a screenshot that is already *processing* can't be scanned twice at the same time.
 - **Matches:** a unique `dedupeKey` (normalised player names in any order + start minute) is enforced by the database. If the same players already have a match within ±3 hours, you are asked to confirm before another one is created.
+- **The same game saved twice** (e.g. an alarm, and a bet slip that showed another time): editing one to the other's players and time says what the other one has ("You already have Cesarz M. vs Kurek P. at this time (SWEEP, 1u bet)") and offers **Combine them** and **Open the other one**. Combining moves this one's bet onto the other the way a scanned slip joins a game you have: it replaces an auto-filled pick, and a different pick makes a split bet. On the same pick, the bet read from a bet slip is kept (a bet recorded from the alarm is the same bet), two slips' bets are combined like slip bets are, and two bets neither read from a slip are refused (nothing changes: delete the one you don't want). Its Reflex Pong label, notes, screenshots and any O/U stats the other is missing go with it, and this one is deleted.
 - **Alarms:** each match has exactly one alarm (unique `matchId`), and delivery is de-duplicated as described above.
 
 ## Testing

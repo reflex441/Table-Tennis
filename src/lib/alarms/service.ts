@@ -4,9 +4,9 @@ import { checkSchedule, computeFireAt } from "./schedule";
 import { matchDedupeKey, playersKey } from "@/lib/matching/dedupe";
 import type { BetLegInput, MatchInput, UpdateMatchInput } from "@/lib/validation/match";
 import type { MatchDTO } from "@/lib/types";
-import { personalSweepsAndSpreads, placeBet } from "@/lib/bets/service";
-import { playTypeFor } from "@/lib/selection";
-import { defaultUnits } from "@/lib/bets/profit";
+import { combineMatches, personalSweepsAndSpreads, placeBet } from "@/lib/bets/service";
+import { playTypeFor, selectionName } from "@/lib/selection";
+import { defaultUnits, round2 } from "@/lib/bets/profit";
 import { h2hStatsFor, statsOrH2H } from "@/lib/tt/match-stats";
 
 export { ServiceError } from "./service-error";
@@ -160,9 +160,29 @@ export async function updateMatch(prisma: PrismaClient, userId: string, id: stri
 
   const dedupeKey = matchDedupeKey(player1, player2, startsAt);
   if (dedupeKey !== existing.dedupeKey) {
-    const clash = await prisma.match.findUnique({ where: { userId_dedupeKey: { userId, dedupeKey } }, select: { id: true } });
+    const clash = await prisma.match.findUnique({
+      where: { userId_dedupeKey: { userId, dedupeKey } },
+      select: { id: true, statistics: { select: { selection: true } }, bet: { select: { stake: true, autoFilled: true } } },
+    });
     if (clash && clash.id !== id) {
-      throw new ServiceError("Another alarm already exists for these players at this time.", 409, "duplicate", { existingId: clash.id });
+      if (input.combine) {
+        // The same game saved twice: this one's other changes are saved, then it joins the other one.
+        const rest: UpdateMatchInput = { ...input };
+        delete rest.player1;
+        delete rest.player2;
+        delete rest.startsAt;
+        delete rest.combine;
+        if (Object.values(rest).some((v) => v !== undefined)) await updateMatch(prisma, userId, id, rest, now);
+        await combineMatches(prisma, userId, id, clash.id, now);
+        return prisma.match.findUniqueOrThrow({ where: { id: clash.id }, include: matchInclude });
+      }
+      const what = [
+        clash.statistics?.selection ? selectionName(clash.statistics.selection) : null,
+        clash.bet && !clash.bet.autoFilled ? `${round2(clash.bet.stake)}u bet` : null,
+      ].filter(Boolean);
+      throw new ServiceError(`You already have ${player1} vs ${player2} at this time${what.length ? ` (${what.join(", ")})` : ""}.`, 409, "duplicate", {
+        existingId: clash.id,
+      });
     }
   }
 

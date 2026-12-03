@@ -120,6 +120,12 @@ export const updateMatchSchema = z
     playType: playTypeSchema.optional(),
     /** Label it a Reflex Pong play (or not). */
     reflexPong: z.boolean().optional(),
+    /**
+     * You already have these players at the new time (the same game twice): combine this one into
+     * that one instead of refusing the edit. Its bet, label, notes and missing stats move over and
+     * this one is deleted.
+     */
+    combine: z.boolean().optional(),
   })
   .and(statisticsSchema.partial());
 

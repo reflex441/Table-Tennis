@@ -51,6 +51,21 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
     notify("Match updated", res.match.alarm?.status === "SCHEDULED" ? `Alarm set for ${formatTime(res.match.alarm.fireAt, tz)}.` : "");
   };
 
+  /** The same game was saved twice: this one joins the other, which then shows here. */
+  const combine = async (v: MatchFormValues) => {
+    const res = await api<{ match: MatchDTO }>(`/api/matches/${match.id}`, { method: "PATCH", json: { ...v, combine: true } });
+    setEditing(false);
+    if (res.match.id === match.id) {
+      // Changed meanwhile so it no longer clashes: just saved.
+      setMatch(res.match);
+      notify("Match updated", "");
+      return;
+    }
+    notify("Combined", `${res.match.player1} vs ${res.match.player2} is one entry now.`);
+    router.replace(`/matches/${res.match.id}`);
+    router.refresh();
+  };
+
   const remove = async () => {
     if (!window.confirm(`Delete ${match.player1} vs ${match.player2} and its alarm?`)) return;
     try {
@@ -242,7 +257,7 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
       {editing && (
         <div className="card p-4">
           <h2 className="mb-3 text-sm font-semibold">Edit match & reminder</h2>
-          <MatchEditor initial={match} timezone={tz} defaultReminder={settings.defaultReminderMinutes} submitLabel="Save changes" onSubmit={save} onCancel={() => setEditing(false)} />
+          <MatchEditor initial={match} timezone={tz} defaultReminder={settings.defaultReminderMinutes} submitLabel="Save changes" onSubmit={save} onCombine={combine} onCancel={() => setEditing(false)} />
           <p className="mt-2 text-xs text-muted">Changing the start time or reminder reschedules the alarm (even if it was already sent).</p>
         </div>
       )}

@@ -1352,7 +1352,8 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
   it("only the owner sees the accounts list, and decides who can tail their NBA picks", async () => {
     // userId is the owner (the first account).
     const lyu = (await prisma.user.create({ data: { email: "lyu@example.com", name: "Lyu" } })).id;
-    const sam = (await prisma.user.create({ data: { email: "sam@example.com", name: "Sam" } })).id;
+    // Newest first: a second later, so the two aren't made in the same millisecond (then their order is random).
+    const sam = (await prisma.user.create({ data: { email: "sam@example.com", name: "Sam", createdAt: new Date(Date.now() + 1000) } })).id;
     const now = new Date("2030-09-21T12:00:00Z");
     const pick = { tipster: "ADP", market: "MONEYLINE" as const, game: null, team: "Knicks", player: null, stat: null, line: null, side: null, bookmaker: "Sportsbet", dateKind: "GAME" as const };
     const open = await createNbaBet(prisma, userId, { ...pick, pick: "Knicks ML", stake: 1.5, odds: 1.9, placedAt: "2030-09-22T00:00:00Z", result: "PENDING", notes: "my own note" }, now);
@@ -1428,6 +1429,83 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     // The same pick again is still a duplicate.
     await expect(createPastBet(prisma, userId, { ...base, selection: "UNDER", stake: 1, odds: 1.9, result: "WON" }, now)).rejects.toMatchObject({ status: 409 });
     await expect(createPastBet(prisma, userId, { ...base, selection: "SWEEP", stake: 1, odds: 3.5, result: "LOST" }, now)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("the same game saved twice: editing one to the other's time says what the other is, and can combine them", async () => {
+    const now = new Date("2030-09-21T12:00:00Z");
+    const startsAt = "2030-09-21T10:50:00Z";
+    // A Reflex Pong sweep from Matchups; its pick was recorded as the bet when the game started.
+    const alarm = await createMatchWithAlarm(
+      prisma,
+      userId,
+      input({ player1: "Cesarz M.", player2: "Kurek P.", competition: "TT Elite", startsAt, selection: "SWEEP", playType: "PERSONAL", reflexPong: true, stakeUnits: 1, ouStats: "5/13", ouHitRate: 28, edge: null }),
+      new Date("2030-09-21T10:00:00Z"),
+    );
+    if (alarm.status !== "created") throw new Error(alarm.status);
+    const into = alarm.match.id;
+    await prisma.alarm.update({ where: { matchId: into }, data: { status: "TRIGGERED", triggeredAt: new Date("2030-09-21T10:45:00Z") } });
+    expect(await autoFillBets(prisma, now)).toBe(1);
+    // The bet slip showed another time (10:47): a second entry, with the real bet.
+    const slip = { player1: "Cesarz M.", player2: "Kurek P.", competition: "TT Elite", timezone: "UTC", playType: "PERSONAL" as const, selection: "SWEEP" as const, pointsLine: null };
+    const scanned = await createPastBet(prisma, userId, { ...slip, startsAt: "2030-09-21T10:47:00Z", stake: 0.91, odds: 2.45, result: "LOST", parts: [{ stake: 0.91, odds: 2.45, result: "LOST" }] }, now);
+    expect(scanned.combined).toBe(false);
+    expect(await listBetRows(prisma, userId)).toHaveLength(2);
+
+    // Moving it to the alarm's time is refused, saying what the other one is.
+    await expect(updateMatch(prisma, userId, scanned.matchId, { startsAt }, now)).rejects.toMatchObject({
+      status: 409,
+      code: "duplicate",
+      message: "You already have Cesarz M. vs Kurek P. at this time (SWEEP).",
+      details: { existingId: into },
+    });
+    // Combined: the slip's bet takes the place of the recorded pick, with the note typed in the same edit; this entry goes.
+    const one = await updateMatch(prisma, userId, scanned.matchId, { startsAt, notes: "From the slip", combine: true }, now);
+    expect(one.id).toBe(into);
+    expect(one).toMatchObject({
+      reflexPong: true,
+      playType: "PERSONAL",
+      notes: "From the slip",
+      statistics: { selection: "SWEEP", ouStats: "5/13", ouHitRate: 28 },
+      bet: { stake: 0.91, odds: 2.45, result: "LOST", profit: -0.91, autoFilled: false },
+      alarm: { status: "COMPLETED", ackAction: "placed" },
+    });
+    expect(await prisma.match.findUnique({ where: { id: scanned.matchId } })).toBeNull();
+    expect((await listBetRows(prisma, userId)).map((r) => [r.selection, r.profit])).toEqual([["SWEEP", -0.91]]);
+  });
+
+  it("combining: another pick makes a split bet; on the same pick, the bet read from a slip is kept", async () => {
+    const now = new Date("2030-09-21T12:00:00Z");
+    const past = { player1: "Bot B.", player2: "Split S.", competition: "TT Cup", timezone: "UTC", pointsLine: 74.5 };
+    const at = "2030-09-20T08:00:00Z";
+    const over = await createPastBet(prisma, userId, { ...past, startsAt: at, playType: "BOT", selection: "OVER", stake: 1, odds: 1.85, result: "WON" }, now);
+    const sweep = await createPastBet(prisma, userId, { ...past, startsAt: "2030-09-20T08:04:00Z", playType: "PERSONAL", selection: "SWEEP", pointsLine: null, stake: 0.5, odds: 3.5, result: "LOST", reflexPong: true }, now);
+    await expect(updateMatch(prisma, userId, sweep.matchId, { startsAt: at }, now)).rejects.toMatchObject({ message: "You already have Bot B. vs Split S. at this time (OVER, 1u bet)." });
+    const split = await updateMatch(prisma, userId, sweep.matchId, { startsAt: at, combine: true }, now);
+    expect(split).toMatchObject({ id: over.matchId, playType: "BOT", reflexPong: true, statistics: { selection: "OVER", pointsLine: 74.5 } });
+    expect(split.bet?.legs.map((l) => [l.selection, l.stake, l.odds, l.result, l.playType])).toEqual([
+      ["OVER", 1, 1.85, "WON", null],
+      ["SWEEP", 0.5, 3.5, "LOST", "PERSONAL"],
+    ]);
+
+    // An OVER typed in on both: it isn't clear which is right, so nothing changes.
+    const typed = await createPastBet(prisma, userId, { ...past, startsAt: "2030-09-20T08:06:00Z", playType: "BOT", selection: "OVER", stake: 2, odds: 1.9, result: "LOST" }, now);
+    await expect(updateMatch(prisma, userId, typed.matchId, { startsAt: at, combine: true }, now)).rejects.toMatchObject({
+      status: 409,
+      code: "cannot_combine",
+      message: "Both have a bet on OVER and neither was read from a bet slip, so it isn't clear which is right. Delete the one you don't want instead.",
+    });
+    expect(await prisma.match.count({ where: { userId } })).toBe(2);
+    expect((await getMatch(prisma, userId, over.matchId))?.bet?.legs).toHaveLength(2);
+
+    // The OVER read from a slip replaces the one typed in (the same bet saved twice); the sweep stays.
+    const slip = await createPastBet(prisma, userId, { ...past, startsAt: "2030-09-20T08:07:00Z", playType: "BOT", selection: "OVER", stake: 1.2, odds: 1.83, result: "WON", parts: [{ stake: 1.2, odds: 1.83, result: "WON" }] }, now);
+    const kept = await updateMatch(prisma, userId, slip.matchId, { startsAt: at, combine: true }, now);
+    expect(kept.bet?.legs.map((l) => [l.selection, l.stake, l.odds, l.result])).toEqual([
+      ["OVER", 1.2, 1.83, "WON"],
+      ["SWEEP", 0.5, 3.5, "LOST"],
+    ]);
+    expect(kept.bet?.slipParts).toEqual([{ pick: "OVER", stake: 1.2, odds: 1.83, result: "WON" }]);
+    expect(await prisma.match.count({ where: { userId } })).toBe(2);
   });
 
   it("past bets: another slip bet on a pick you have is combined into it (three sweeps)", async () => {

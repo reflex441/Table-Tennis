@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Save } from "lucide-react";
+import Link from "next/link";
+import { Loader2, Merge, Save } from "lucide-react";
+import { ApiClientError } from "@/lib/client-api";
 import type { MatchDTO } from "@/lib/types";
 import { ReminderPicker } from "./ReminderPicker";
 import { fromLocalInputValue, toLocalInputValue } from "@/lib/format";
@@ -43,6 +45,7 @@ export function MatchEditor({
   submitLabel,
   onSubmit,
   onCancel,
+  onCombine,
 }: {
   initial?: MatchDTO;
   timezone: string;
@@ -50,6 +53,8 @@ export function MatchEditor({
   submitLabel: string;
   onSubmit: (values: MatchFormValues) => Promise<void>;
   onCancel?: () => void;
+  /** Saving clashed with another entry for these players at this time (the same game twice): combine this one into it. */
+  onCombine?: (values: MatchFormValues) => Promise<void>;
 }) {
   const [player1, setPlayer1] = useState(initial?.player1 ?? "");
   const [player2, setPlayer2] = useState(initial?.player2 ?? "");
@@ -66,9 +71,11 @@ export function MatchEditor({
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The other entry for these players at this time (the save clashed with it). */
+  const [clash, setClash] = useState<string | null>(null);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  /** The form's values, or null (with the problems shown) when something is missing or invalid. */
+  const read = (): MatchFormValues | null => {
     const errs: Errors = {};
     if (!player1.trim()) errs.player1 = "Required";
     if (!player2.trim()) errs.player2 = "Required";
@@ -82,30 +89,46 @@ export function MatchEditor({
     if (ed === "invalid") errs.edge = "-100..100";
     if (ouStats.trim() && !/^\d{1,4}\/\d{1,4}$/.test(ouStats.trim())) errs.ouStats = 'Use "20/9"';
     setErrors(errs);
-    if (Object.keys(errs).length) return;
+    if (Object.keys(errs).length) return null;
+    return {
+      player1: player1.trim(),
+      player2: player2.trim(),
+      competition: competition.trim() || null,
+      startsAt: startsAt!,
+      timezone,
+      notes: notes.trim() || null,
+      reminderMinutes: reminder,
+      selection: selection || null,
+      pointsLine: pl as number | null,
+      ouStats: ouStats.trim() || null,
+      ouHitRate: hr as number | null,
+      edge: ed as number | null,
+      reflexPong,
+    };
+  };
+
+  /** Saves (or, with `combine`, combines into the clashing entry) the form as it is now. */
+  const send = async (combine: boolean) => {
+    const values = read();
+    const save = combine ? onCombine : onSubmit;
+    if (!values || !save) return;
     setSaving(true);
     setFormError(null);
+    setClash(null);
     try {
-      await onSubmit({
-        player1: player1.trim(),
-        player2: player2.trim(),
-        competition: competition.trim() || null,
-        startsAt: startsAt!,
-        timezone,
-        notes: notes.trim() || null,
-        reminderMinutes: reminder,
-        selection: selection || null,
-        pointsLine: pl as number | null,
-        ouStats: ouStats.trim() || null,
-        ouHitRate: hr as number | null,
-        edge: ed as number | null,
-        reflexPong,
-      });
+      await save(values);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
+      const other = err instanceof ApiClientError && err.code === "duplicate" ? (err.details as { existingId?: string } | undefined)?.existingId : undefined;
+      if (other && onCombine) setClash(other);
     } finally {
       setSaving(false);
     }
+  };
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void send(false);
   };
 
   return (
@@ -162,7 +185,26 @@ export function MatchEditor({
       <F label="Notes">
         <textarea className="input min-h-16" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} />
       </F>
-      {formError && <p className="rounded-lg bg-under/10 px-3 py-2 text-sm text-under">{formError}</p>}
+      {formError && (
+        <div className="rounded-lg bg-under/10 px-3 py-2 text-sm">
+          <p className="text-under">{formError}</p>
+          {clash && (
+            <>
+              <p className="mt-1 text-xs text-muted">
+                The same game saved twice? Combine them: this one&apos;s bet, Reflex Pong label and notes move onto the other one, and this one is removed.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => void send(true)} disabled={saving}>
+                  {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Merge className="h-3.5 w-3.5" />} Combine them
+                </button>
+                <Link href={`/matches/${clash}`} className="btn-ghost px-3 py-1.5 text-xs">
+                  Open the other one
+                </Link>
+              </div>
+            </>
+          )}
+        </div>
+      )}
       <div className="flex justify-end gap-2">
         {onCancel && (
           <button type="button" className="btn-ghost" onClick={onCancel}>

@@ -3,7 +3,7 @@ import { ServiceError } from "@/lib/alarms/service-error";
 import { combineLegs, computeProfit, defaultStake, round2, type BetResult } from "./profit";
 import type { BetInput, BetLegInput, PastBetInput } from "@/lib/validation/match";
 import { matchDedupeKey } from "@/lib/matching/dedupe";
-import { canBeBot, playTypeFor, type Selection } from "@/lib/selection";
+import { canBeBot, playTypeFor, selectionName, type Selection } from "@/lib/selection";
 import { combineSlipParts } from "./slip-combine";
 import { statsOrH2H } from "@/lib/tt/match-stats";
 import { mergeParts, readParts, sameBet, type StoredPart } from "./slip-parts";
@@ -362,4 +362,176 @@ async function addPickToMatch(prisma: PrismaClient, userId: string, matchId: str
   await saveParts([...(stored ?? []).filter((p) => p.pick !== pick), ...merged.parts]);
   await alarmDone();
   return { samePick: true };
+}
+
+/**
+ * The same bet saved on two entries for one game (see combineMatches): `pick`,
+ * read from a bet slip, replaces the match's bet on that pick.
+ */
+async function replacePick(prisma: PrismaClient, userId: string, matchId: string, pick: PastBetInput, now: Date): Promise<void> {
+  const match = await prisma.match.findFirstOrThrow({
+    where: { id: matchId, userId },
+    select: { playType: true, bet: { select: { stake: true, odds: true, result: true, slipParts: true, legs: { orderBy: { position: "asc" } } } } },
+  });
+  const bet = match.bet!;
+  const sel = pick.selection!;
+  const current: Leg[] = bet.legs.length
+    ? bet.legs.map((l) => ({ selection: l.selection as Selection, stake: l.stake, odds: l.odds, result: l.result as BetResult, playType: l.playType }))
+    : [{ selection: sel, stake: bet.stake, odds: bet.odds, result: bet.result as BetResult, playType: null }];
+  const legType = playTypeFor(sel, pick.playType);
+  const playType = legType === match.playType ? null : legType;
+  const mine: Leg[] = (pick.legs ?? [{ stake: pick.stake, odds: pick.odds, result: pick.result }]).map((l) => ({
+    selection: sel,
+    stake: round2(l.stake),
+    odds: l.odds ?? null,
+    result: l.result as BetResult,
+    playType,
+  }));
+  const next = current.filter((l) => l.selection !== sel);
+  next.splice(Math.max(0, current.findIndex((l) => l.selection === sel)), 0, ...mine);
+  if (next.length > 3) throw new ServiceError("A match can have at most 3 picks.", 409, "too_many_picks");
+  if (next.length === 1) await updateBet(prisma, userId, matchId, { legs: null, stake: next[0].stake, odds: next[0].odds, result: next[0].result }, now);
+  else await updateBet(prisma, userId, matchId, { legs: next }, now);
+  // updateBet forgets the slip bets when the stakes change: the other picks' and this one's.
+  const parts = [...(readParts(bet.slipParts) ?? []).filter((p) => p.pick !== sel), ...(pick.parts ?? []).map((p) => ({ pick: sel, ...p }))];
+  await prisma.bet.update({ where: { matchId }, data: { slipParts: parts.length ? partsJson(parts) : Prisma.DbNull } });
+  await prisma.alarm.updateMany({ where: { matchId, status: { not: "COMPLETED" } }, data: { status: "COMPLETED", completedAt: now, ackAt: now, ackAction: "placed" } });
+}
+
+const combinableSelect = {
+  player1: true,
+  player2: true,
+  competition: true,
+  startsAt: true,
+  timezone: true,
+  notes: true,
+  playType: true,
+  reflexPong: true,
+  stakeUnits: true,
+  odds: true,
+  statistics: true,
+  bet: { select: { stake: true, odds: true, result: true, autoFilled: true, slipParts: true, legs: { orderBy: { position: "asc" } } } },
+  sources: { select: { screenshotId: true } },
+} satisfies Prisma.MatchSelect;
+
+type Combinable = Prisma.MatchGetPayload<{ select: typeof combinableSelect }>;
+
+/** The picks a match's bet is made of, as bets to add to another match (its main pick first). Only a bet you placed: not the auto-filled pick. */
+function betPicks(m: Combinable): PastBetInput[] {
+  const bet = m.bet;
+  if (!bet || bet.autoFilled) return [];
+  const main = (m.statistics?.selection as Selection | null) ?? null;
+  const stored = readParts(bet.slipParts) ?? [];
+  // The slip bets each pick is made of: so the same slip bet on both isn't counted twice.
+  const partsFor = (pick: Selection | null) => {
+    const parts = stored.filter((p) => p.pick === pick).map(({ stake, odds, result }) => ({ stake, odds, result }));
+    return parts.length ? parts : undefined;
+  };
+  const base = {
+    player1: m.player1,
+    player2: m.player2,
+    competition: m.competition,
+    startsAt: m.startsAt.toISOString(),
+    timezone: m.timezone,
+    ouStats: m.statistics?.ouStats ?? null,
+  };
+  if (!bet.legs.length) {
+    return [{ ...base, selection: main, pointsLine: m.statistics?.pointsLine ?? null, playType: m.playType, stake: bet.stake, odds: bet.odds, result: bet.result, parts: partsFor(main) }];
+  }
+  // A split bet: one pick per selection (one settled differently on two lines keeps its legs).
+  const bySelection = new Map<Selection, typeof bet.legs>();
+  for (const l of bet.legs) bySelection.set(l.selection as Selection, [...(bySelection.get(l.selection as Selection) ?? []), l]);
+  return [...bySelection]
+    .sort(([a], [b]) => Number(b === main) - Number(a === main))
+    .map(([selection, legs]) => ({
+      ...base,
+      selection,
+      pointsLine: selection === main ? (m.statistics?.pointsLine ?? null) : null,
+      playType: legs[0].playType ?? m.playType,
+      stake: round2(legs.reduce((sum, l) => sum + l.stake, 0)),
+      odds: legs.length === 1 ? legs[0].odds : null,
+      result: legs.length === 1 ? legs[0].result : "PENDING",
+      ...(legs.length > 1 ? { legs: legs.map((l) => ({ stake: l.stake, odds: l.odds, result: l.result })) } : {}),
+      parts: partsFor(selection),
+    }));
+}
+
+/**
+ * The same game saved twice becomes one: e.g. an alarm added from Matchups and
+ * a bet from a slip that showed another time, found when you edit one to the
+ * other's time. `from`'s bet joins `into` the way a scanned bet joins a match you
+ * already have (in place of the auto-filled pick; a different pick makes a split
+ * bet), its Reflex Pong label, notes, screenshots and the stats `into` is missing
+ * go with it, and `from` is deleted. Refused before anything changes when both
+ * have a bet on the same pick: then one of them has to be deleted by hand.
+ */
+export async function combineMatches(prisma: PrismaClient, userId: string, fromId: string, intoId: string, now = new Date()): Promise<void> {
+  if (fromId === intoId) return;
+  const [from, into] = await Promise.all([
+    prisma.match.findFirst({ where: { id: fromId, userId }, select: combinableSelect }),
+    prisma.match.findFirst({ where: { id: intoId, userId }, select: combinableSelect }),
+  ]);
+  if (!from || !into) throw new ServiceError("Match not found.", 404, "not_found");
+
+  const picks = betPicks(from);
+  const intoBet = into.bet && !into.bet.autoFilled ? into.bet : null;
+  const have: (Selection | null)[] = intoBet ? (intoBet.legs.length ? intoBet.legs.map((l) => l.selection as Selection) : [(into.statistics?.selection as Selection | null) ?? null]) : [];
+  const intoParts = readParts(intoBet?.slipParts) ?? [];
+  const intoSlip = (pick: Selection) => intoParts.some((x) => x.pick === pick);
+  const refuse = (why: string) => new ServiceError(`${why} Delete the one you don't want instead.`, 409, "cannot_combine");
+  // Checked before anything changes.
+  for (const p of picks) {
+    if (!intoBet) break;
+    if (!p.selection || have.includes(null)) throw refuse("One of the bets has no pick, so they can't be combined.");
+    if (have.includes(p.selection) && !p.parts && !intoSlip(p.selection)) {
+      throw refuse(`Both have a bet on ${selectionName(p.selection)} and neither was read from a bet slip, so it isn't clear which is right.`);
+    }
+  }
+  if (new Set([...have, ...picks.map((p) => p.selection)]).size > 3) throw new ServiceError("Together they'd have more than 3 picks: a match can have at most 3.", 409, "too_many_picks");
+
+  for (const p of picks) {
+    const both = Boolean(intoBet && p.selection && have.includes(p.selection));
+    if (both && !(p.parts && intoSlip(p.selection!))) {
+      // The same bet saved twice (e.g. recorded from the alarm, and read from the slip): the one from the slip is kept.
+      if (p.parts) await replacePick(prisma, userId, intoId, p, now);
+      continue;
+    }
+    try {
+      // A new pick (a split bet), the bet in place of the auto-filled pick, or more slip bets on the same pick.
+      await addPickToMatch(prisma, userId, intoId, p, now);
+    } catch (err) {
+      // Both from slips, and the same slip bets: it's there already.
+      if (both && err instanceof ServiceError && err.code === "duplicate") continue;
+      throw err;
+    }
+  }
+
+  const after = await prisma.matchStatistics.findUnique({ where: { matchId: intoId } });
+  const mine = from.statistics;
+  const fill: Record<string, unknown> = {};
+  if (mine) {
+    // The pair's O/U record, whatever the pick.
+    if (after?.ouStats == null && mine.ouStats != null) Object.assign(fill, { ouStats: mine.ouStats, ouHitRate: mine.ouHitRate });
+    // Neither had a bet: the pick goes over if the other has none.
+    if (!picks.length && !after?.selection && mine.selection) Object.assign(fill, { selection: mine.selection, pointsLine: mine.pointsLine });
+    const took = picks.length > 0 && (into.statistics?.selection ?? null) !== (after?.selection ?? null);
+    if (took) {
+      // Its bet's pick replaced the other's: so do that pick's EDGE and line limit.
+      Object.assign(fill, { edge: mine.edge, lineLimit: mine.lineLimit });
+    } else if ((fill.selection ?? after?.selection ?? null) === mine.selection) {
+      for (const f of ["pointsLine", "edge", "lineLimit"] as const) if (after?.[f] == null && mine[f] != null) fill[f] = mine[f];
+    }
+  }
+  const data: Prisma.MatchUpdateInput = {
+    ...(from.reflexPong && !into.reflexPong ? { reflexPong: true } : {}),
+    ...(from.notes && from.notes !== into.notes ? { notes: [into.notes, from.notes].filter(Boolean).join("\n").slice(0, 500) } : {}),
+    ...(!into.competition && from.competition ? { competition: from.competition } : {}),
+    ...(fill.selection ? { playType: playTypeFor(mine?.selection as Selection, from.playType), stakeUnits: from.stakeUnits, odds: from.odds } : {}),
+    ...(Object.keys(fill).length ? { statistics: { upsert: { create: fill, update: fill } } } : {}),
+  };
+  await prisma.$transaction([
+    prisma.match.update({ where: { id: intoId }, data }),
+    prisma.matchSource.createMany({ data: from.sources.map((s) => ({ matchId: intoId, screenshotId: s.screenshotId })), skipDuplicates: true }),
+    prisma.match.delete({ where: { id: fromId } }),
+  ]);
 }
