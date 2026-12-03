@@ -50,6 +50,7 @@ import { listAccounts, setNbaTailing } from "@/lib/auth/account-list";
 import { recordVisit } from "@/lib/auth/last-seen";
 import { pastBetSuggestions } from "@/lib/bets/past-games-query";
 import { applyNameFixes, checkNames, editDistance } from "@/lib/matching/name-check";
+import { fillMissingStats } from "@/lib/tt/fill-stats";
 import { copyNbaBets, getNbaTail } from "@/lib/nba/tailing";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -1046,6 +1047,53 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect(detail?.match.summary.over).toMatchObject({ n: 22, of: 22 });
     expect(await lookupPair(prisma, 901, 999, new Date("2030-09-22T06:35:00Z"), null)).toBeNull();
     expect(await lookupPair(prisma, 901, 901, new Date("2030-09-22T06:35:00Z"), null)).toBeNull();
+  });
+
+  it("fill missing stats: every match without O/U stats gets the H2H as it was at its start, a batch at a time", async () => {
+    await prisma.ttPlayer.createMany({ data: [{ id: 11, name: "Michal Minda" }, { id: 12, name: "Adam Linek" }] });
+    const ev = (id: number, time: string, points: number) => ({
+      id, leagueId: 29128, league: "TT ELITE", time: new Date(time), status: 3, homeId: 11, awayId: 12, pairLo: 11, pairHi: 12,
+      homeSets: 3, awaySets: 1,
+      // 4 sets: 80 points (over 74.5) or 60 (under).
+      homePoints: points === 80 ? [11, 9, 11, 11] : [11, 4, 11, 11], awayPoints: points === 80 ? [9, 11, 9, 9] : [3, 11, 4, 5],
+    });
+    // Before 10 Sept: 6 overs, 2 unders (75%). After it: 10 unders, which must not count for a match on 10 Sept.
+    await prisma.ttEvent.createMany({
+      data: [
+        ...Array.from({ length: 8 }, (_, i) => ev(8000 + i, `2030-09-0${1 + i}T10:00:00Z`, i < 6 ? 80 : 60)),
+        ...Array.from({ length: 10 }, (_, i) => ev(8100 + i, `2030-09-${11 + i}T10:00:00Z`, 60)),
+      ],
+    });
+    const now = new Date("2030-09-25T12:00:00Z");
+    const bet = { competition: "TT Elite", timezone: "UTC", playType: "PERSONAL" as const, selection: "SWEEP" as const, pointsLine: null, stake: 1, odds: 2.5, result: "WON" as const };
+    // Added by hand on 10 Sept, then its stats cleared (as if saved before stats were filled in).
+    const sept10 = await createPastBet(prisma, userId, { ...bet, player1: "Minda M.", player2: "Linek A.", startsAt: "2030-09-10T10:00:00Z" }, now);
+    await prisma.matchStatistics.update({ where: { matchId: sept10.matchId }, data: { ouStats: null, ouHitRate: null } });
+    // No H2H: a player BetsAPI doesn't have.
+    await createPastBet(prisma, userId, { ...bet, player1: "Nobody N.", player2: "Linek A.", startsAt: "2030-09-10T11:00:00Z" }, now);
+    // From a screenshot that said 70%: compared, not changed.
+    const shot = await prisma.screenshot.create({ data: { filename: "a.png", mimeType: "image/png", sizeBytes: 1, sha256: "x", data: new Uint8Array([1]), userId } });
+    const fromShot = await createPastBet(prisma, userId, { ...bet, player1: "Minda M.", player2: "Linek A.", startsAt: "2030-09-10T12:00:00Z", ouStats: "7/3" }, now);
+    await prisma.matchStatistics.update({ where: { matchId: fromShot.matchId }, data: { ouHitRate: 70 } });
+    await prisma.matchSource.create({ data: { matchId: fromShot.matchId, screenshotId: shot.id } });
+
+    const batches: Awaited<ReturnType<typeof fillMissingStats>>[] = [];
+    let after: string | null = null;
+    do {
+      const b = await fillMissingStats(prisma, userId, after, 2);
+      batches.push(b);
+      after = b.next;
+    } while (after);
+    expect(batches[0].total).toBe(3);
+    const sum = (k: "checked" | "filled" | "noH2H") => batches.reduce((n, b) => n + b[k], 0);
+    expect([sum("checked"), sum("filled"), sum("noH2H")]).toEqual([3, 1, 1]);
+    // 75% at the time (not the 30% it would be with the later unders); the screenshot's 70% was 5 points off.
+    expect((await getMatch(prisma, userId, sept10.matchId))?.statistics).toMatchObject({ ouStats: "6/2", ouHitRate: 75 });
+    expect(batches.flatMap((b) => b.diffs)).toEqual([5]);
+    expect((await getMatch(prisma, userId, fromShot.matchId))?.statistics).toMatchObject({ ouStats: "7/3", ouHitRate: 70 });
+    // Run again: nothing left to fill, and the filled one isn't compared with itself.
+    const again = await fillMissingStats(prisma, userId, null, 10);
+    expect(again).toMatchObject({ checked: 3, filled: 0, noH2H: 1, diffs: [5], next: null });
   });
 
   it("player names that fit no BetsAPI player: suggested fixes, renamed only when chosen", async () => {

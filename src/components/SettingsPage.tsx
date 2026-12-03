@@ -21,6 +21,7 @@ import { signOut } from "@/lib/sign-out";
 import type { PublicUser } from "@/lib/auth/accounts";
 import { Avatar } from "./Avatar";
 import { NameFixer } from "./NameFixer";
+import { StatsFiller } from "./StatsFiller";
 import { TUTORIAL_EVENT } from "./Onboarding";
 import type { SettingsUpdate } from "@/lib/validation/settings";
 import { useIsDesktopApp } from "@/lib/desktop-bridge";
@@ -280,6 +281,7 @@ export function SettingsPage() {
       </Section>
 
       <NameFixer />
+      <StatsFiller />
 
       <AccountSection />
       <InviteKeysSection />
