@@ -49,6 +49,7 @@ import { recordUsage, usageLast30Days } from "@/lib/usage/meter";
 import { listAccounts, setNbaTailing } from "@/lib/auth/account-list";
 import { recordVisit } from "@/lib/auth/last-seen";
 import { pastBetSuggestions } from "@/lib/bets/past-games-query";
+import { applyNameFixes, checkNames, editDistance } from "@/lib/matching/name-check";
 import { copyNbaBets, getNbaTail } from "@/lib/nba/tailing";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -1045,6 +1046,59 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect(detail?.match.summary.over).toMatchObject({ n: 22, of: 22 });
     expect(await lookupPair(prisma, 901, 999, new Date("2030-09-22T06:35:00Z"), null)).toBeNull();
     expect(await lookupPair(prisma, 901, 901, new Date("2030-09-22T06:35:00Z"), null)).toBeNull();
+  });
+
+  it("player names that fit no BetsAPI player: suggested fixes, renamed only when chosen", async () => {
+    expect([editDistance("cesraz", "cesarz"), editDistance("kurek", "kurak"), editDistance("minda", "minda")]).toEqual([1, 1, 0]);
+    await prisma.ttPlayer.createMany({
+      data: [
+        { id: 1, name: "Mateusz Cesarz" },
+        { id: 2, name: "Pawel Kurek" },
+        { id: 3, name: "Marek Cesar" },
+        { id: 4, name: "Michal Minda" },
+        { id: 5, name: "Adam Linek" },
+      ],
+    });
+    const ev = (id: number, a: number, b: number) => ({
+      id, leagueId: 29128, league: "TT ELITE", time: new Date(`2030-08-${String(1 + (id % 28)).padStart(2, "0")}T10:00:00Z`), status: 3,
+      homeId: a, awayId: b, pairLo: Math.min(a, b), pairHi: Math.max(a, b), homeSets: 3, awaySets: 1, homePoints: [11, 9, 11, 11], awayPoints: [9, 11, 9, 9],
+    });
+    // Cesarz has played Kurek 6 times; Cesar never has.
+    await prisma.ttEvent.createMany({ data: Array.from({ length: 6 }, (_, i) => ev(7000 + i, 1, 2)) });
+    const now = new Date("2030-09-21T12:00:00Z");
+    const bet = { competition: "TT Elite", timezone: "UTC", playType: "PERSONAL" as const, selection: "SWEEP" as const, pointsLine: null, odds: 2.45, result: "LOST" as const };
+    // The same game twice: misspelt from a slip, and right (from Matchups).
+    const typo = await createPastBet(prisma, userId, { ...bet, player1: "Cesraz M.", player2: "Kurek P.", startsAt: "2030-09-20T10:50:00Z", stake: 0.91, parts: [{ stake: 0.91, odds: 2.45, result: "LOST" }] }, now);
+    const right = await prisma.match.create({
+      data: {
+        userId, player1: "Cesarz M.", player2: "Kurek P.", startsAt: new Date("2030-09-20T10:50:00Z"), timezone: "UTC", dedupeKey: matchDedupeKey("Cesarz M.", "Kurek P.", new Date("2030-09-20T10:50:00Z")),
+        playType: "PERSONAL", reflexPong: true, statistics: { create: { selection: "SWEEP" } },
+        alarm: { create: { reminderMinutes: 5, fireAt: new Date("2030-09-20T10:45:00Z"), nextAttemptAt: new Date("2030-09-20T10:45:00Z"), status: "COMPLETED" } },
+      },
+    });
+    await createPastBet(prisma, userId, { ...bet, player1: "Cesraz M.", player2: "Kurek P.", startsAt: "2030-09-19T08:00:00Z", stake: 1 }, now);
+    // A wrong initial, and a name nothing is close to.
+    await createPastBet(prisma, userId, { ...bet, player1: "Minda K.", player2: "Linek A.", startsAt: "2030-09-19T09:00:00Z", stake: 1 }, now);
+    await createPastBet(prisma, userId, { ...bet, player1: "Zzyzx Q.", player2: "Linek A.", startsAt: "2030-09-19T10:00:00Z", stake: 1 }, now);
+
+    const { checked, issues } = await checkNames(prisma, userId);
+    expect(checked).toBe(6);
+    expect(issues).toEqual([
+      // Cesarz first: he's played Kurek; Cesar is as close but never has.
+      { name: "Cesraz M.", matches: 2, opponents: ["Kurek P."], suggestions: [{ name: "Cesarz M.", meetings: 6 }, { name: "Cesar M.", meetings: 0 }] },
+      { name: "Minda K.", matches: 1, opponents: ["Linek A."], suggestions: [{ name: "Minda M.", meetings: 0 }] },
+      { name: "Zzyzx Q.", matches: 1, opponents: ["Linek A."], suggestions: [] },
+    ]);
+    // Nothing changes until you choose.
+    expect(await prisma.match.count({ where: { userId, player1: "Cesraz M." } })).toBe(2);
+
+    const res = await applyNameFixes(prisma, userId, [{ from: "Cesraz M.", to: "Mateusz Cesarz" }, { from: "Minda K.", to: "Minda M." }], now);
+    // The misspelt copy of the Matchups game is combined into it; the other two are renamed.
+    expect(res).toEqual({ renamed: 2, combined: 1, skipped: [] });
+    expect(await prisma.match.findUnique({ where: { id: typo.matchId } })).toBeNull();
+    expect(await getMatch(prisma, userId, right.id)).toMatchObject({ reflexPong: true, bet: { stake: 0.91, odds: 2.45, result: "LOST" } });
+    expect((await prisma.match.findMany({ where: { userId }, orderBy: { startsAt: "asc" } })).map((m) => m.player1)).toEqual(["Cesarz M.", "Minda M.", "Zzyzx Q.", "Cesarz M."]);
+    expect((await checkNames(prisma, userId)).issues.map((i) => i.name)).toEqual(["Zzyzx Q."]);
   });
 
   it("matches without O/U stats get them from the players' H2H (past bets, by hand, or on request)", async () => {
