@@ -27,10 +27,22 @@ const ODDS_AHEAD_MS = 4 * 3_600_000;
 const KEEP_FOR_LIVE = 400;
 /** History pages read at the same time. */
 const PARALLEL = 8;
+/** Pages of all table tennis's upcoming matches read when looking for the league ids (50 a page). */
+const LEAGUE_PAGES = 40;
 
 interface LeagueRef {
   id: number;
   league: Competition;
+}
+
+/** A table tennis league BetsAPI listed upcoming matches for (followed or not). */
+export interface LeagueSeen {
+  id: number;
+  name: string;
+  /** Its upcoming matches among the ones read. */
+  upcoming: number;
+  /** The league it's followed as, or null. */
+  follows: Competition | null;
 }
 
 interface Backfill {
@@ -202,20 +214,46 @@ async function ensureLeagues(prisma: PrismaClient, api: BetsApi, now: Date): Pro
   if (fixed.length) return fixed;
   if (stored.length && !(await due(prisma, "leaguesAt", LEAGUES_EVERY_MS, now))) return stored;
   const found = new Map(stored.map((l) => [l.id, l]));
-  for (let page = 1; page <= 10; page++) {
-    const { results, total } = await api.events("upcoming", { page });
+  // Every league seen (followed or not), so the Matchups page can show what BetsAPI lists.
+  const seen = new Map<number, LeagueSeen>();
+  const take = (results: unknown[]) => {
     for (const r of results) {
       const lg = (r as { league?: { id?: unknown; name?: unknown } })?.league;
-      const league = followedLeague(typeof lg?.name === "string" ? lg.name : null);
+      const name = typeof lg?.name === "string" ? lg.name.trim() : "";
       const id = Number(lg?.id);
-      if (league && Number.isSafeInteger(id) && id > 0) found.set(id, { id, league });
+      if (!name || !Number.isSafeInteger(id) || id <= 0) continue;
+      const league = followedLeague(name);
+      const s = seen.get(id) ?? { id, name, upcoming: 0, follows: league };
+      s.upcoming++;
+      seen.set(id, s);
+      if (league) found.set(id, { id, league });
     }
-    if (results.length < PER_PAGE || page * PER_PAGE >= total) break;
+  };
+  // Up to 2,000 of the soonest matches: a league with few matches (a second TT Elite hall, say) is still found.
+  const first = await api.events("upcoming", { page: 1 });
+  take(first.results);
+  const pages = first.results.length < PER_PAGE ? 1 : Math.min(LEAGUE_PAGES, Math.ceil(first.total / PER_PAGE));
+  // At most ~12 s of it, so a slow BetsAPI can't hold up the rest of the minute's sync.
+  const until = Date.now() + 12_000;
+  for (let page = 2; page <= pages && Date.now() < until; page += PARALLEL) {
+    const batch = Array.from({ length: Math.min(PARALLEL, pages - page + 1) }, (_, i) => page + i);
+    const got = await Promise.allSettled(batch.map((p) => api.events("upcoming", { page: p })));
+    for (const g of got) if (g.status === "fulfilled") take(g.value.results);
   }
   const leagues = [...found.values()].sort((a, b) => a.id - b.id);
   await setState(prisma, "leagues", JSON.stringify(leagues));
+  await setState(prisma, "leaguesSeen", JSON.stringify([...seen.values()].sort((a, b) => b.upcoming - a.upcoming).slice(0, 80)));
   await setState(prisma, "leaguesAt", now.toISOString());
   return leagues;
+}
+
+function parseSeen(json: string | null): LeagueSeen[] {
+  try {
+    const list = JSON.parse(json ?? "[]") as LeagueSeen[];
+    return Array.isArray(list) ? list.filter((l) => Number(l?.id) > 0 && typeof l.name === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 function parseLeagues(json: string | null): LeagueRef[] {
@@ -346,6 +384,8 @@ async function prune(prisma: PrismaClient, now: Date) {
 export interface SyncStatus {
   configured: boolean;
   leagues: LeagueRef[];
+  /** Every table tennis league BetsAPI listed at the last check, most upcoming matches first. */
+  leaguesSeen: LeagueSeen[];
   /** How many of the two years of history are stored so far (0-1). */
   historyProgress: number;
   historyDone: boolean;
@@ -356,7 +396,7 @@ export interface SyncStatus {
 
 /** For the H2H page and Settings → Server status. */
 export async function syncStatus(prisma: PrismaClient, now = new Date()): Promise<SyncStatus> {
-  const rows = await prisma.ttSync.findMany({ where: { key: { in: ["leagues", "backfill", "lastRunAt", "error"] } } });
+  const rows = await prisma.ttSync.findMany({ where: { key: { in: ["leagues", "leaguesSeen", "backfill", "lastRunAt", "error"] } } });
   const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null;
   let progress = 0;
   let done = false;
@@ -372,6 +412,7 @@ export async function syncStatus(prisma: PrismaClient, now = new Date()): Promis
   return {
     configured: Boolean(process.env.BETSAPI_TOKEN?.trim()),
     leagues: parseLeagues(get("leagues")),
+    leaguesSeen: parseSeen(get("leaguesSeen")),
     historyProgress: Math.round(progress * 1000) / 1000,
     historyDone: done,
     matches: n,

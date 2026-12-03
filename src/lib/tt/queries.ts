@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { DEFAULT_LINE, UPCOMING_HOURS, UPCOMING_LIMIT, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
+import { nameKey, samePlayer } from "./names";
 import { BOT_RULE, botPlay, clearFavourite, sweepPlay, todayH2H, withToday, type BotPlay, type MatchForm, type PlayerForm, type SweepPlay } from "./bot";
 
 /** The match list (H2H page) and one match's sheet, from the stored BetsAPI matches. */
@@ -189,6 +190,47 @@ export async function listUpcoming(prisma: PrismaClient, now = new Date(), hours
     take: UPCOMING_LIMIT,
   });
   return (await toMatches(prisma, rows, now)).map((m) => m.match);
+}
+
+/**
+ * Any two players, for a match BetsAPI doesn't list (your bookmaker has it):
+ * their H2H as if it were an upcoming match at `time` in `league` (guessed
+ * from the home player's latest match when not given). Null when either
+ * player is unknown.
+ */
+export async function lookupPair(prisma: PrismaClient, homeId: number, awayId: number, time: Date, league: string | null, now = new Date()): Promise<TtMatchDetail | null> {
+  if (homeId === awayId) return null;
+  const known = await prisma.ttPlayer.count({ where: { id: { in: [homeId, awayId] } } });
+  if (known !== 2) return null;
+  const guess = league ? null : await prisma.ttEvent.findFirst({ where: { OR: [{ homeId }, { awayId: homeId }] }, orderBy: { time: "desc" }, select: { league: true } });
+  const row: UpcomingRow = { id: -1, time, league: league ?? guess?.league ?? "TT ELITE", status: 0, homeId, awayId, homeOdds: null, awayOdds: null, totalLine: null, overOdds: null, underOdds: null };
+  const [m] = await toMatches(prisma, [row], time < now ? time : now);
+  return m;
+}
+
+/** Stored players whose name fits what's typed ("Minda", "Minda M.", "michal mi"), with the league they last played in. */
+export async function searchPlayers(prisma: PrismaClient, q: string): Promise<{ id: number; name: string; league: string | null }[]> {
+  const typed = nameKey(q).trim();
+  if (typed.length < 2) return [];
+  const longest = typed.split(" ").sort((a, b) => b.length - a.length)[0];
+  const rows = await prisma.ttPlayer.findMany({ where: { name: { contains: longest, mode: "insensitive" } }, select: { id: true, name: true }, take: 60 });
+  // The whole surname first ("Minda" before "Mindak"), then names it only starts.
+  const hits = rows
+    .map((p) => ({ p, exact: samePlayer(q, p.name) }))
+    .filter(({ p, exact }) => exact || nameKey(p.name).includes(` ${typed}`))
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || a.p.name.localeCompare(b.p.name))
+    .slice(0, 10)
+    .map(({ p }) => p);
+  if (!hits.length) return [];
+  const ids = hits.map((p) => p.id);
+  const last = await prisma.$queryRaw<{ pid: number; league: string }[]>`
+    SELECT DISTINCT ON (pid) pid, league FROM (
+      SELECT "homeId" AS pid, "league", "time" FROM "TtEvent" WHERE "homeId" IN (${Prisma.join(ids)})
+      UNION ALL
+      SELECT "awayId" AS pid, "league", "time" FROM "TtEvent" WHERE "awayId" IN (${Prisma.join(ids)})
+    ) x ORDER BY pid, "time" DESC`;
+  const leagues = new Map(last.map((r) => [r.pid, r.league]));
+  return hits.map((p) => ({ id: p.id, name: p.name, league: leagues.get(p.id) ?? null }));
 }
 
 /** One match with every past meeting of the two players (for the sheet). */

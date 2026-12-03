@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { DateTime } from "luxon";
-import { LayoutGrid, Rows3, Swords, TriangleAlert } from "lucide-react";
-import type { TtMatch } from "@/lib/tt/queries";
+import { LayoutGrid, Rows3, Search, Swords, TriangleAlert } from "lucide-react";
+import type { TtMatch, TtMatchDetail } from "@/lib/tt/queries";
 import type { SyncStatus } from "@/lib/tt/sync";
 import { UPCOMING_HOURS, UPCOMING_LIMIT, americanOdds, type Rate } from "@/lib/tt/h2h";
 import { botLabel, limitText, type PlayerForm } from "@/lib/tt/bot";
@@ -15,6 +15,7 @@ import { useNotifications } from "../NotificationProvider";
 import { Segmented } from "../Segmented";
 import { useNow } from "../useNow";
 import { MatchSheet } from "./MatchSheet";
+import { LookupGame } from "./LookupGame";
 
 /**
  * H2H: today's TT Cup / TT Elite / Czech Liga Pro matches from BetsAPI, each
@@ -27,6 +28,9 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
   const [status, setStatus] = useState(initialStatus);
   const [league, setLeague] = useState<string>("ALL");
   const [open, setOpen] = useState<number | null>(null);
+  // A game BetsAPI doesn't list, looked up by hand.
+  const [lookingUp, setLookingUp] = useState(false);
+  const [lookup, setLookup] = useState<TtMatchDetail | null>(null);
   // Table (the default) or compact cards; remembered on this device.
   const view = useSyncExternalStore(viewStore.subscribe, viewStore.read, () => viewStore.fallback);
   // Minimum meetings; remembered on this device.
@@ -121,6 +125,14 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
       </div>
 
       <SyncNote status={status} />
+
+      {lookingUp ? (
+        <LookupGame onFound={setLookup} onClose={() => setLookingUp(false)} />
+      ) : (
+        <button type="button" className="flex w-fit items-center gap-1.5 text-xs text-accent hover:underline" onClick={() => setLookingUp(true)}>
+          <Search className="h-3.5 w-3.5" /> A game missing? Look it up
+        </button>
+      )}
       {matches.length >= UPCOMING_LIMIT && (
         <p className="text-xs text-warn">Showing the first {UPCOMING_LIMIT} matches of the next {UPCOMING_HOURS} hours; later ones appear as these start.</p>
       )}
@@ -169,6 +181,7 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
           onNext={index < shown.length - 1 ? () => setOpen(shown[index + 1].id) : null}
         />
       )}
+      {lookup && <MatchSheet match={lookup.match} preset={lookup} onClose={() => setLookup(null)} onPrev={null} onNext={null} />}
     </div>
   );
 }
@@ -202,6 +215,27 @@ function SyncNote({ status }: { status: SyncStatus | null }) {
       <span>{status.matches.toLocaleString()} matches stored</span>
       {status.lastRunAt && now > 0 && <span>updated {DateTime.fromISO(status.lastRunAt).toRelative({ base: DateTime.fromMillis(now) })}</span>}
       {status.error && <span className="text-warn">{status.error}</span>}
+      <details className="w-full">
+        <summary className="cursor-pointer select-none hover:text-text">
+          Leagues: {status.leagues.length ? status.leagues.map((l) => `${l.league} (${l.id})`).join(" · ") : "none found yet"}
+        </summary>
+        <div className="mt-1 rounded-lg border border-line bg-panel px-3 py-2">
+          <p>Followed: every BetsAPI league named TT Elite…, TT Cup… or Czech Liga Pro…, looked up every hour.</p>
+          {status.leaguesSeen.length > 0 && (
+            <>
+              <p className="mt-1">Table tennis leagues BetsAPI listed at the last check (upcoming matches):</p>
+              <ul className="mt-0.5 columns-1 gap-4 sm:columns-2">
+                {status.leaguesSeen.map((l) => (
+                  <li key={l.id} className={l.follows ? "font-semibold text-text" : ""}>
+                    {l.name} <span className="tabular">({l.id})</span> · {l.upcoming}
+                    {l.follows ? ` · followed as ${l.follows}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </details>
     </div>
   );
 }

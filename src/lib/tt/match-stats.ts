@@ -1,6 +1,9 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { DEFAULT_LINE, summarize } from "./h2h";
 import { pairMeetings } from "./queries";
+import { samePlayer, stored } from "./names";
+
+export { nameKey, samePlayer, stored } from "./names";
 
 /**
  * O/U stats for a match that has none (added by hand, a past bet, a scanned
@@ -8,37 +11,6 @@ import { pairMeetings } from "./queries";
  * was when the match was played, gives the O/U record and % at the pick's line
  * (74.5 for anything but an over / under).
  */
-
-const ACCENTS: Record<string, string> = { ł: "l", đ: "d", ø: "o", ß: "s", æ: "ae", œ: "oe" };
-/** Lower case, no accents, letters and hyphens only, padded with spaces for whole-word matching. */
-export function nameKey(name: string): string {
-  const plain = name
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[łđøßæœ]/g, (c) => ACCENTS[c] ?? c);
-  return ` ${plain.replace(/[^a-z-]+/g, " ").trim()} `;
-}
-
-/** "Slosarczyk P." -> { surname: " slosarczyk ", initial: "p" }; a full name ("Pawel Slosarczyk") keeps its last word as the surname. */
-export function stored(name: string): { surname: string; initial: string | null } {
-  const raw = name.trim();
-  const short = /^(.*\S)\s+(\p{L})\.?(?:-?\p{L}\.)*$/u.exec(raw);
-  if (short) return { surname: nameKey(short[1]), initial: nameKey(short[2]).trim() || null };
-  const words = nameKey(raw).trim().split(" ").filter(Boolean);
-  if (!words.length) return { surname: "  ", initial: null };
-  return { surname: ` ${words[words.length - 1]} `, initial: words.length > 1 ? words[0][0] : null };
-}
-
-/** Is BetsAPI's "Pawel Slosarczyk" the stored "Slosarczyk P."? (The surname as a whole word; the initial when there is one.) */
-export function samePlayer(storedName: string, betsApiName: string): boolean {
-  const { surname, initial } = stored(storedName);
-  const key = nameKey(betsApiName);
-  if (!key.includes(surname)) return false;
-  if (!initial) return true;
-  const others = key.replace(surname, " ").trim().split(" ").filter(Boolean);
-  return others.length === 0 || others.some((w) => w.startsWith(initial));
-}
 
 /** The two players' BetsAPI ids (player1 first) and when they played: the closest match within 3 hours, else by name alone. */
 export async function findPair(prisma: PrismaClient, player1: string, player2: string, startsAt: Date): Promise<{ p1: number; p2: number; at: Date } | null> {

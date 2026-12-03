@@ -15,6 +15,7 @@ import { matchInputSchema } from "@/lib/validation/match";
 import { getGeminiApiKey, getSettings, updateSettings } from "@/lib/settings";
 import { createPastBet, deleteBet, updateBet } from "@/lib/bets/service";
 import { listBetRows } from "@/lib/bets/queries";
+import { lookupPair, searchPlayers } from "@/lib/tt/queries";
 import { summarize, summarizeBy } from "@/lib/bets/profit";
 import { authenticate, registerUser, setPassword, updateDisplayName } from "@/lib/auth/accounts";
 import { createInvite, deleteInvite, listInvites } from "@/lib/auth/invites";
@@ -1019,6 +1020,31 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     // Same match twice, or a match that hasn't happened yet, is refused.
     await expect(createPastBet(prisma, userId, { ...base, player1: "Warpas B.", startsAt: "2030-09-20T06:55:00Z", stake: 1, odds: 1.8, result: "WON" }, now)).rejects.toMatchObject({ status: 409 });
     await expect(createPastBet(prisma, userId, { ...base, player1: "Later L.", startsAt: "2030-09-21T13:00:00Z", stake: 1, odds: 1.8, result: "WON" }, now)).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("a game BetsAPI doesn't list can be looked up by its players' names", async () => {
+    await prisma.ttPlayer.createMany({ data: [{ id: 901, name: "Michal Minda" }, { id: 902, name: "Adam Linek" }, { id: 903, name: "Marek Mindak" }] });
+    const ev = (id: number, time: string, homeId: number, awayId: number, a: number[], b: number[]) => ({
+      id, leagueId: 29128, league: "TT ELITE", time: new Date(time), status: 3, homeId, awayId, pairLo: Math.min(homeId, awayId), pairHi: Math.max(homeId, awayId),
+      homeSets: 3, awaySets: 1, homePoints: a, awayPoints: b,
+    });
+    // 22 meetings, all 80 points; Minda's latest match was in TT ELITE.
+    await prisma.ttEvent.createMany({
+      data: Array.from({ length: 22 }, (_, i) => ev(5000 + i, `2030-08-${String(1 + i).padStart(2, "0")}T10:00:00Z`, i % 2 ? 901 : 902, i % 2 ? 902 : 901, [11, 9, 11, 11], [9, 11, 9, 9])),
+    });
+    // By surname (whole ones first), the start of one, or "Surname F." (that player only).
+    expect((await searchPlayers(prisma, "Minda")).map((p) => p.name)).toEqual(["Michal Minda", "Marek Mindak"]);
+    expect((await searchPlayers(prisma, "mind")).map((p) => p.name).sort()).toEqual(["Marek Mindak", "Michal Minda"]);
+    expect(await searchPlayers(prisma, "Minda M.")).toEqual([{ id: 901, name: "Michal Minda", league: "TT ELITE" }]);
+    expect(await searchPlayers(prisma, "m")).toEqual([]);
+
+    // Looked up as a game at the bookmaker's time: the same data as a listed match's sheet.
+    const detail = await lookupPair(prisma, 901, 902, new Date("2030-09-22T06:35:00Z"), null, new Date("2030-09-22T03:00:00Z"));
+    expect(detail?.match).toMatchObject({ home: { name: "Michal Minda" }, away: { name: "Adam Linek" }, league: "TT ELITE", time: "2030-09-22T06:35:00.000Z" });
+    expect(detail?.h2h).toHaveLength(22);
+    expect(detail?.match.summary.over).toMatchObject({ n: 22, of: 22 });
+    expect(await lookupPair(prisma, 901, 999, new Date("2030-09-22T06:35:00Z"), null)).toBeNull();
+    expect(await lookupPair(prisma, 901, 901, new Date("2030-09-22T06:35:00Z"), null)).toBeNull();
   });
 
   it("matches without O/U stats get them from the players' H2H (past bets, by hand, or on request)", async () => {

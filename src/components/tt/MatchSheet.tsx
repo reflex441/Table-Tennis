@@ -38,7 +38,20 @@ const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("
  * content sideways to the previous / next game. No motion when the device
  * asks for reduced motion.
  */
-export function MatchSheet({ match, onClose, onPrev, onNext }: { match: TtMatch; onClose: () => void; onPrev: (() => void) | null; onNext: (() => void) | null }) {
+export function MatchSheet({
+  match,
+  preset,
+  onClose,
+  onPrev,
+  onNext,
+}: {
+  match: TtMatch;
+  /** The H2H already loaded (a game looked up by hand): nothing to fetch. */
+  preset?: TtMatchDetail;
+  onClose: () => void;
+  onPrev: (() => void) | null;
+  onNext: (() => void) | null;
+}) {
   const [entered, setEntered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [dir, setDir] = useState<"prev" | "next" | null>(null);
@@ -114,7 +127,7 @@ export function MatchSheet({ match, onClose, onPrev, onNext }: { match: TtMatch;
           <span className="h-1.5 w-10 rounded-full bg-line" />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <SheetContent key={match.id} match={match} dir={dir} onClose={close} onPrev={onPrev ? goPrev : null} onNext={onNext ? goNext : null} />
+          <SheetContent key={match.id} match={match} preset={preset} dir={dir} onClose={close} onPrev={onPrev ? goPrev : null} onNext={onNext ? goNext : null} />
         </div>
       </div>
     </div>
@@ -128,10 +141,24 @@ const PERIODS: { id: Period; label: (year: number) => string }[] = [
 ];
 
 /** One game's numbers: everything works out again in the browser as the period, line and spread change. */
-function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch; dir: "prev" | "next" | null; onClose: () => void; onPrev: (() => void) | null; onNext: (() => void) | null }) {
+function SheetContent({
+  match,
+  preset,
+  dir,
+  onClose,
+  onPrev,
+  onNext,
+}: {
+  match: TtMatch;
+  preset?: TtMatchDetail;
+  dir: "prev" | "next" | null;
+  onClose: () => void;
+  onPrev: (() => void) | null;
+  onNext: (() => void) | null;
+}) {
   const { settings } = useSettings();
   const tz = settings.timezone;
-  const [detail, setDetail] = useState<TtMatchDetail | null>(null);
+  const [detail, setDetail] = useState<TtMatchDetail | null>(preset ?? null);
   const [error, setError] = useState<string | null>(null);
   const [period, setPeriod] = useState<Period>("all");
   const [line, setLine] = useState(DEFAULT_LINE);
@@ -141,6 +168,7 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
   const [historyShown, setHistoryShown] = useState(HISTORY_PAGE);
 
   useEffect(() => {
+    if (preset) return;
     let live = true;
     api<TtMatchDetail>(`/api/tt/matches/${match.id}`)
       .then((d) => live && setDetail(d))
@@ -148,7 +176,7 @@ function SheetContent({ match, dir, onClose, onPrev, onNext }: { match: TtMatch;
     return () => {
       live = false;
     };
-  }, [match.id]);
+  }, [match.id, preset]);
 
   const all = useMemo(() => detail?.h2h ?? [], [detail]);
   const year = DateTime.now().setZone(tz).year;
