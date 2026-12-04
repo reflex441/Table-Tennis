@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { DateTime } from "luxon";
-import { LayoutGrid, Rows3, Search, Swords, TriangleAlert } from "lucide-react";
+import { BellPlus, Check, LayoutGrid, Loader2, Rows3, Search, Swords, TriangleAlert } from "lucide-react";
 import type { TtMatch, TtMatchDetail } from "@/lib/tt/queries";
 import type { SyncStatus } from "@/lib/tt/sync";
 import { UPCOMING_HOURS, UPCOMING_LIMIT, americanOdds, type Rate } from "@/lib/tt/h2h";
@@ -16,6 +16,7 @@ import { Segmented } from "../Segmented";
 import { useNow } from "../useNow";
 import { MatchSheet } from "./MatchSheet";
 import { LookupGame } from "./LookupGame";
+import { allBotPlayAlarms } from "@/lib/tt/bot-alarm";
 
 /**
  * H2H: today's TT Cup / TT Elite / Czech Liga Pro matches from BetsAPI, each
@@ -125,6 +126,8 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
       </div>
 
       <SyncNote status={status} />
+
+      <AddAllBotPlays matches={inLeague} league={league} />
 
       {lookingUp ? (
         <LookupGame onFound={setLookup} onClose={() => setLookingUp(false)} />
@@ -505,5 +508,66 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
         </span>
       </button>
     </li>
+  );
+}
+
+/**
+ * Adds every upcoming bot play shown (in the league chosen) to your alarms in one go, each the way the
+ * sheet's Add alarm saves it. Games already on your dashboard are skipped.
+ */
+function AddAllBotPlays({ matches, league }: { matches: TtMatch[]; league: string }) {
+  const { settings } = useSettings();
+  const { notify } = useNotifications();
+  const minute = Math.floor(useNow() / 60_000);
+  const [state, setState] = useState<{ busy: boolean; done?: string; error?: string }>({ busy: false });
+  const plays = useMemo(() => allBotPlayAlarms(matches, settings, new Date(minute * 60_000)), [matches, settings, minute]);
+  if (!plays.length && !state.done) return null;
+
+  const add = async () => {
+    const lines = plays.map((p) => `${formatTime(p.match.time, settings.timezone)}  ${p.match.home.name} vs ${p.match.away.name} · ${p.label}`);
+    const sweeps = plays.filter((p) => p.payload.selection === "SWEEP").length;
+    const what = `${plays.length} bot play${plays.length === 1 ? "" : "s"}${sweeps ? ` (${plays.length - sweeps} over/under, ${sweeps} sweep${sweeps === 1 ? "" : "s"})` : ""}`;
+    const shown = lines.slice(0, 20).join("\n") + (lines.length > 20 ? `\n…and ${lines.length - 20} more` : "");
+    if (!window.confirm(`Add ${what} to your alarms, each with your ${settings.defaultReminderMinutes}-minute reminder?\n\n${shown}\n\nGames already on your dashboard are skipped.`)) return;
+    setState({ busy: true });
+    let created = 0;
+    let already = 0;
+    const failed: string[] = [];
+    try {
+      for (let i = 0; i < plays.length; i += 50) {
+        const chunk = plays.slice(i, i + 50);
+        const res = await api<{ results: { status: string; message?: string }[] }>("/api/matches", { method: "POST", json: { matches: chunk.map((p) => p.payload) } });
+        res.results.forEach((r, j) => {
+          if (r.status === "created") created++;
+          else if (r.status === "duplicate" || r.status === "similar") already++;
+          else failed.push(`${chunk[j].match.home.name} vs ${chunk[j].match.away.name}: ${r.message ?? r.status}`);
+        });
+      }
+      const done = [`${created} added`, already ? `${already} already on your dashboard` : null, failed.length ? `${failed.length} not added` : null].filter(Boolean).join(" · ");
+      setState({ busy: false, done, error: failed.length ? failed.join("\n") : undefined });
+      notify("Bot plays added", done);
+    } catch (err) {
+      setState({ busy: false, error: `${err instanceof Error ? err.message : String(err)}${created ? ` (${created} were added before it stopped; run it again for the rest)` : ""}` });
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        className="btn bg-over px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-over/85 disabled:opacity-60"
+        disabled={state.busy || !plays.length}
+        onClick={() => void add()}
+      >
+        {state.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BellPlus className="h-3.5 w-3.5" />}
+        Add all bot plays to alarms ({plays.length}{league === "ALL" ? "" : ` in ${league}`})
+      </button>
+      {state.done && (
+        <span className="flex items-center gap-1 text-xs text-over">
+          <Check className="h-3.5 w-3.5" /> {state.done}
+        </span>
+      )}
+      {state.error && <p className="w-full whitespace-pre-line text-[11px] text-under">{state.error}</p>}
+    </div>
   );
 }
