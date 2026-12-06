@@ -4,9 +4,6 @@ import { round2 } from "@/lib/bets/profit";
 import { avatarUrl } from "@/lib/auth/accounts";
 import { getTailedAccount } from "@/lib/tailing";
 
-/** Accounts need this many settled bets to be ranked by ROI (the units ranking has no minimum). */
-const LEADERBOARD_MIN_BETS = 100;
-
 export interface LeaderboardRow {
   userId: string;
   name: string;
@@ -26,24 +23,13 @@ export interface LeaderboardRow {
 }
 
 export interface Leaderboard {
-  minBets: number;
   byProfit: (LeaderboardRow & { rank: number })[];
   byRoi: (LeaderboardRow & { rank: number })[];
   /** The signed-in user's own numbers, ranked or not. */
   me: (LeaderboardRow & { rankProfit: number | null; rankRoi: number | null; hidden: boolean }) | null;
 }
 
-/** Emails always ranked by ROI, even below the minimum (LEADERBOARD_ALWAYS_SHOW, comma-separated). */
-function alwaysShownEmails(): Set<string> {
-  return new Set(
-    (process.env.LEADERBOARD_ALWAYS_SHOW ?? "")
-      .split(",")
-      .map((e) => e.trim().toLowerCase())
-      .filter(Boolean),
-  );
-}
-
-type RawRow = { userId: string; name: string; email: string; avatarUpdatedAt: Date | null; bets: number; won: number; lost: number; staked: number | null; profit: number | null; visible: boolean };
+type RawRow = { userId: string; name: string; avatarUpdatedAt: Date | null; bets: number; won: number; lost: number; staked: number | null; profit: number | null; visible: boolean };
 
 function toRow(r: RawRow): LeaderboardRow {
   const staked = round2(Number(r.staked ?? 0));
@@ -65,16 +51,14 @@ function toRow(r: RawRow): LeaderboardRow {
 }
 
 /**
- * Rank accounts by units profited (no minimum) and by ROI (at least `minBets`
- * settled bets, except emails listed in LEADERBOARD_ALWAYS_SHOW). Only settled
- * bets count, and accounts that turned off "Show me on the leaderboard" are
- * left out.
+ * Rank accounts by units profited and by ROI: everyone with a settled bet, no
+ * minimum. Only settled bets count, and accounts that turned off "Show me on
+ * the leaderboard" are left out.
  */
 export async function getLeaderboard(
   prisma: PrismaClient,
-  opts: { currentUserId: string; playType?: "BOT" | "PERSONAL"; minBets?: number; limit?: number },
+  opts: { currentUserId: string; playType?: "BOT" | "PERSONAL"; limit?: number },
 ): Promise<Leaderboard> {
-  const minBets = opts.minBets ?? LEADERBOARD_MIN_BETS;
   // The settled bets to count. "All" counts whole bets; Bot / Personal count each pick of a
   // split bet on its own (a bot UNDER + a personal SWEEP is one of each), like the Profit page,
   // and leave out Reflex Pong plays (a section of their own).
@@ -92,7 +76,6 @@ export async function getLeaderboard(
   const raw = await prisma.$queryRaw<RawRow[]>(Prisma.sql`
     SELECT u."id" AS "userId",
            u."name" AS "name",
-           u."email" AS "email",
            u."avatarUpdatedAt" AS "avatarUpdatedAt",
            COUNT(*)::int AS "bets",
            COUNT(*) FILTER (WHERE p."result" = 'WON')::int AS "won",
@@ -104,20 +87,16 @@ export async function getLeaderboard(
       JOIN "User" u ON u."id" = p."userId"
       LEFT JOIN "Settings" s ON s."userId" = u."id"
      WHERE p."result" <> 'PENDING' AND p."profit" IS NOT NULL ${typeFilter}
-     GROUP BY u."id", u."name", u."email", u."avatarUpdatedAt"`);
+     GROUP BY u."id", u."name", u."avatarUpdatedAt"`);
 
-  const always = alwaysShownEmails();
-  // Emails are only used here and never leave this function.
   const tailed = await getTailedAccount(prisma);
-  const rows = raw.map((r) => ({ ...toRow(r), tailable: r.userId === tailed?.id, visible: r.visible, exempt: always.has(r.email.toLowerCase()) }));
+  const rows = raw.map((r) => ({ ...toRow(r), tailable: r.userId === tailed?.id, visible: r.visible }));
   const visible = rows.filter((r) => r.visible);
-  // Units: everyone with a settled bet. ROI: only with enough bets to mean something.
-  const roiEligible = visible.filter((r) => r.bets >= minBets || r.exempt);
   const limit = opts.limit ?? 50;
-  const strip = ({ visible, exempt, ...r }: (typeof rows)[number]) => (void visible, void exempt, r);
+  const strip = ({ visible, ...r }: (typeof rows)[number]) => (void visible, r);
 
   const byProfit = [...visible].sort((a, b) => b.profit - a.profit || b.bets - a.bets).map((r, i) => ({ ...strip(r), rank: i + 1 }));
-  const byRoi = [...roiEligible]
+  const byRoi = [...visible]
     .filter((r) => r.roi !== null)
     .sort((a, b) => b.roi! - a.roi! || b.bets - a.bets)
     .map((r, i) => ({ ...strip(r), rank: i + 1 }));
@@ -131,5 +110,5 @@ export async function getLeaderboard(
         rankRoi: byRoi.find((r) => r.userId === mine.userId)?.rank ?? null,
       }
     : null;
-  return { minBets, byProfit: byProfit.slice(0, limit), byRoi: byRoi.slice(0, limit), me };
+  return { byProfit: byProfit.slice(0, limit), byRoi: byRoi.slice(0, limit), me };
 }
