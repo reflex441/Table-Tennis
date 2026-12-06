@@ -8,7 +8,7 @@ import { UserProfilePage } from "@/components/UserProfilePage";
 
 export const metadata = { title: "Profit - TT Alarms" };
 
-/** Someone's profit page (read-only), opened by clicking their name on the leaderboard. */
+/** Someone's profit page (read-only): only the owner can open it (from the leaderboard or Settings → Accounts). */
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   await connection();
   const { id } = await params;
@@ -16,7 +16,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   if (id === user.id) redirect("/profit");
   // The account everyone tails has its own page, with the bets you can copy.
   if (id === (await getTailedAccount(db()))?.id) redirect("/tailing");
-  const profile = await getPublicProfile(db(), id);
+  const profile = await getPublicProfile(db(), user.id, id);
   if (!profile) notFound();
   return <UserProfilePage profile={profile} />;
 }

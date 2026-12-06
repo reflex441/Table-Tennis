@@ -6,7 +6,7 @@ import type { PublicProfile } from "@/lib/profiles";
 import { Avatar } from "./Avatar";
 import { ProfitPage } from "./ProfitPage";
 
-/** Another account's profit page, read-only (from the leaderboard). */
+/** Another account's profit page, read-only (only the owner sees these). */
 export function UserProfilePage({ profile }: { profile: PublicProfile }) {
   const { account } = profile;
   return (

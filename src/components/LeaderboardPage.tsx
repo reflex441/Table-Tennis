@@ -13,7 +13,7 @@ const betsLabel = (n: number) => `${n} bet${n === 1 ? "" : "s"}`;
 const pct = (n: number | null) => (n === null ? "–" : `${n > 0 ? "+" : ""}${n}%`);
 
 /** Rankings across all accounts: most units profited and highest ROI. */
-export function LeaderboardPage({ boards, currentUserId }: { boards: Record<Type, Leaderboard>; currentUserId: string }) {
+export function LeaderboardPage({ boards, currentUserId, canViewAll }: { boards: Record<Type, Leaderboard>; currentUserId: string; canViewAll: boolean }) {
   const [type, setType] = useState<Type>("ALL");
   const board = boards[type];
   const me = board.me;
@@ -85,6 +85,7 @@ export function LeaderboardPage({ boards, currentUserId }: { boards: Record<Type
           icon={<TrendingUp className="h-4 w-4" />}
           rows={board.byProfit}
           currentUserId={currentUserId}
+          canViewAll={canViewAll}
           primary={(r) => <span className={`tabular font-semibold ${r.profit > 0 ? "text-over" : r.profit < 0 ? "text-under" : ""}`}>{formatUnits(r.profit)}</span>}
           secondary={(r) => `ROI ${pct(r.roi)}`}
           empty="No settled bets yet."
@@ -94,6 +95,7 @@ export function LeaderboardPage({ boards, currentUserId }: { boards: Record<Type
           icon={<Percent className="h-4 w-4" />}
           rows={board.byRoi}
           currentUserId={currentUserId}
+          canViewAll={canViewAll}
           primary={(r) => <span className={`tabular font-semibold ${(r.roi ?? 0) > 0 ? "text-over" : (r.roi ?? 0) < 0 ? "text-under" : ""}`}>{pct(r.roi)}</span>}
           secondary={(r) => formatUnits(r.profit)}
           empty="No settled bets yet."
@@ -108,6 +110,7 @@ function Board({
   icon,
   rows,
   currentUserId,
+  canViewAll,
   primary,
   secondary,
   empty,
@@ -116,6 +119,8 @@ function Board({
   icon: React.ReactNode;
   rows: (LeaderboardRow & { rank: number })[];
   currentUserId: string;
+  /** The owner: every name opens that account's bets. Others can open only their own and the tailed account's. */
+  canViewAll: boolean;
   primary: (r: LeaderboardRow) => React.ReactNode;
   secondary: (r: LeaderboardRow) => string;
   empty: string;
@@ -137,13 +142,17 @@ function Board({
               <Avatar name={r.name} url={r.avatarUrl} size={28} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">
-                  <Link
-                    href={r.userId === currentUserId ? "/profit" : r.tailable ? "/tailing" : `/users/${r.userId}`}
-                    className="hover:underline"
-                    title={r.userId === currentUserId ? "Your profit page" : `See ${r.name}'s profit page`}
-                  >
-                    {r.name}
-                  </Link>
+                  {r.userId === currentUserId || r.tailable || canViewAll ? (
+                    <Link
+                      href={r.userId === currentUserId ? "/profit" : r.tailable ? "/tailing" : `/users/${r.userId}`}
+                      className="hover:underline"
+                      title={r.userId === currentUserId ? "Your profit page" : `See ${r.name}'s bets`}
+                    >
+                      {r.name}
+                    </Link>
+                  ) : (
+                    r.name
+                  )}
                   {r.userId === currentUserId && <span className="ml-1.5 chip bg-accent/20 text-accent">You</span>}
                 </span>
                 <span className="block text-[11px] text-muted">

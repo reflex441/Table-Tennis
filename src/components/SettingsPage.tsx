@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DateTime } from "luxon";
@@ -1054,7 +1055,7 @@ function AccountSection() {
       {user && <PasswordForm hasPassword={user.hasPassword} onSaved={() => setUser({ ...user, hasPassword: true })} />}
       <Toggle
         label="Show me on the leaderboard"
-        hint="Your display name and results are shown, and others can open your profit page (your bets) by clicking your name - never your email or screenshots. Turn off to hide both."
+        hint="Your display name and results are shown - never your email, screenshots or bets. Turn off to hide yourself."
         checked={settings.showOnLeaderboard}
         onChange={(v) => void update({ showOnLeaderboard: v })}
       />
@@ -1249,7 +1250,13 @@ function AccountsSection() {
               <tr key={a.id}>
                 <td className="max-w-[14rem] px-1 py-1.5">
                   <span className="block truncate font-medium">
-                    {a.name}
+                    {a.isOwner ? (
+                      a.name
+                    ) : (
+                      <Link href={`/users/${a.id}`} className="hover:underline" title={`See ${a.name}'s bets`}>
+                        {a.name}
+                      </Link>
+                    )}
                     {a.isOwner && <span className="ml-1 text-[11px] font-normal text-muted">(you)</span>}
                   </span>
                   <span className="block truncate text-[11px] text-muted">{a.email}</span>

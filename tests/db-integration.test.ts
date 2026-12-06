@@ -1838,19 +1838,24 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect(await byId(down.id)).toMatchObject({ result: "PENDING", gradeNote: "Couldn't reach ESPN (ESPN returned 503) - will try again." });
   });
 
-  it("profit pages from the leaderboard: only for accounts shown on it", async () => {
+  it("other accounts' profit pages: only the owner can open them, any account's", async () => {
+    // userId is the first account, i.e. the owner everyone tails.
     const sam = (await prisma.user.create({ data: { email: "sam@example.com", name: "Sam" } })).id;
     const hidden = (await prisma.user.create({ data: { email: "hid@example.com", name: "Hid", settings: { create: { showOnLeaderboard: false } } } })).id;
     const now = new Date("2030-09-21T12:00:00Z");
     const base = { player2: "Krcil F.", competition: "TT ELITE", timezone: "UTC", playType: "BOT" as const, selection: "OVER" as const, pointsLine: 73.5, startsAt: "2030-09-20T06:55:00Z" };
     await createPastBet(prisma, sam, { ...base, player1: "Warpas B.", stake: 1, odds: 1.8, result: "WON" }, now);
     await createPastBet(prisma, hidden, { ...base, player1: "Kolek M.", stake: 1, odds: 1.8, result: "WON" }, now);
-    const profile = await getPublicProfile(prisma, sam);
+    const profile = await getPublicProfile(prisma, userId, sam);
     expect(profile).toMatchObject({ account: { id: sam, name: "Sam", summary: { bets: 1, profit: 0.8 } } });
     expect(profile!.bets.map((b) => b.player1)).toEqual(["Warpas B."]);
     expect(JSON.stringify(profile)).not.toContain("sam@example.com");
-    expect(await getPublicProfile(prisma, hidden)).toBeNull();
-    expect(await getPublicProfile(prisma, "nobody")).toBeNull();
+    // The owner sees accounts hidden from the leaderboard too.
+    expect((await getPublicProfile(prisma, userId, hidden))!.bets.map((b) => b.player1)).toEqual(["Kolek M."]);
+    expect(await getPublicProfile(prisma, userId, "nobody")).toBeNull();
+    // Nobody else can open anyone's.
+    expect(await getPublicProfile(prisma, sam, hidden)).toBeNull();
+    expect(await getPublicProfile(prisma, hidden, sam)).toBeNull();
   });
 
   it("bet slip league guesses come only from the owner's matches", async () => {
