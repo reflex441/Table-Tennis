@@ -409,26 +409,38 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
         });
       }
     };
-    // Ann: +3u from 10u staked (ROI 30%). Ben: +4u from 20u (ROI 20%). Cat: only 2 bets, +100u from 2u.
+    // Ann: +3u from 10u staked (ROI 30%). Ben: +4u from 20u (ROI 20%). Cat: only 2 bets.
     await bets(ann, [{ stake: 5, profit: 5, result: "WON" }, { stake: 5, profit: -2, result: "LOST" }, { stake: 1, profit: 0, result: "VOID", type: "PERSONAL" }]);
     await bets(ben, [{ stake: 10, profit: 10, result: "WON" }, { stake: 10, profit: -6, result: "LOST" }, { stake: 1, profit: 0, result: "VOID" }]);
     await bets(cat, [{ stake: 1, profit: 50, result: "WON" }, { stake: 1, profit: 50, result: "WON" }]);
 
-    const board = await getLeaderboard(prisma, { currentUserId: cat });
-    // No minimum number of bets for either ranking: Cat (2 bets) leads both.
+    const board = await getLeaderboard(prisma, { currentUserId: cat, minBets: 3 });
+    // Units: no minimum, so Cat (2 bets) leads. ROI: only accounts with enough bets.
     expect(board.byProfit.map((r) => [r.name, r.profit, r.rank])).toEqual([["Cat", 100, 1], ["Ben", 4, 2], ["Ann", 3, 3]]);
-    expect(board.byRoi.map((r) => [r.name, r.roi])).toEqual([["Cat", 5000], ["Ann", 30], ["Ben", 20]]);
-    expect(board.me).toMatchObject({ name: "Cat", bets: 2, rankProfit: 1, rankRoi: 1, hidden: false });
+    expect(board.byRoi.map((r) => [r.name, r.roi])).toEqual([["Ann", 30], ["Ben", 20]]);
+    expect(board.me).toMatchObject({ name: "Cat", bets: 2, rankProfit: 1, rankRoi: null, hidden: false });
     expect(JSON.stringify(board)).not.toContain("@example.com");
+
+    // Emails in LEADERBOARD_ALWAYS_SHOW are ranked by ROI below the minimum (others still need it).
+    process.env.LEADERBOARD_ALWAYS_SHOW = "someone@else.com, CAT@example.com";
+    try {
+      const withCat = await getLeaderboard(prisma, { currentUserId: cat, minBets: 3 });
+      expect(withCat.byRoi.map((r) => r.name)).toEqual(["Cat", "Ann", "Ben"]);
+      expect(withCat.me).toMatchObject({ rankProfit: 1, rankRoi: 1 });
+      expect(JSON.stringify(withCat)).not.toContain("@example.com");
+    } finally {
+      delete process.env.LEADERBOARD_ALWAYS_SHOW;
+    }
 
     // A new display name shows on the leaderboard straight away.
     await updateDisplayName(prisma, ben, "  Benny  ");
-    expect((await getLeaderboard(prisma, { currentUserId: cat })).byProfit[1].name).toBe("Benny");
+    expect((await getLeaderboard(prisma, { currentUserId: cat, minBets: 3 })).byProfit[1].name).toBe("Benny");
 
     // Opting out hides the account; filtering by play type uses only those bets.
     await updateSettings(prisma, ben, { showOnLeaderboard: false });
-    expect((await getLeaderboard(prisma, { currentUserId: ann })).byProfit.map((r) => r.name)).toEqual(["Cat", "Ann"]);
-    expect((await getLeaderboard(prisma, { currentUserId: ann, playType: "PERSONAL" })).byProfit.map((r) => r.name)).toEqual(["Ann"]);
+    expect((await getLeaderboard(prisma, { currentUserId: ann, minBets: 3 })).byProfit.map((r) => r.name)).toEqual(["Cat", "Ann"]);
+    expect((await getLeaderboard(prisma, { currentUserId: ann, minBets: 1, playType: "PERSONAL" })).byProfit.map((r) => r.name)).toEqual(["Ann"]);
+    expect((await getLeaderboard(prisma, { currentUserId: ann })).minBets).toBe(100);
 
     // A split bet on a bot match: a bot UNDER (+1u) and a personal SWEEP (-0.5u). Each tab counts its own pick.
     await prisma.match.create({
@@ -456,19 +468,19 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
         },
       },
     });
-    const all = await getLeaderboard(prisma, { currentUserId: cat });
+    const all = await getLeaderboard(prisma, { currentUserId: cat, minBets: 1 });
     expect(all.me).toMatchObject({ bets: 3, profit: 100.5, staked: 3.5 });
-    const bot = await getLeaderboard(prisma, { currentUserId: cat, playType: "BOT" });
+    const bot = await getLeaderboard(prisma, { currentUserId: cat, minBets: 1, playType: "BOT" });
     expect(bot.me).toMatchObject({ bets: 3, won: 3, profit: 101, staked: 3 });
-    const personal = await getLeaderboard(prisma, { currentUserId: cat, playType: "PERSONAL" });
+    const personal = await getLeaderboard(prisma, { currentUserId: cat, minBets: 1, playType: "PERSONAL" });
     expect(personal.me).toMatchObject({ bets: 1, lost: 1, profit: -0.5, staked: 0.5 });
     expect(personal.byProfit.map((r) => r.name)).toEqual(["Ann", "Cat"]);
 
     // Reflex Pong plays are their own section: counted in All, not in the Bot tab.
     await prisma.match.updateMany({ where: { userId: cat, player1: "Split" }, data: { reflexPong: true } });
-    const botNow = await getLeaderboard(prisma, { currentUserId: cat, playType: "BOT" });
+    const botNow = await getLeaderboard(prisma, { currentUserId: cat, minBets: 1, playType: "BOT" });
     expect(botNow.me).toMatchObject({ bets: 2, profit: 100 });
-    expect((await getLeaderboard(prisma, { currentUserId: cat })).me).toMatchObject({ bets: 3, profit: 100.5 });
+    expect((await getLeaderboard(prisma, { currentUserId: cat, minBets: 1 })).me).toMatchObject({ bets: 3, profit: 100.5 });
   });
 
   it("password reset keys: made by the owner for one account, work once and sign it out everywhere", async () => {
@@ -958,12 +970,12 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     process.env.TAILING_ACCOUNT_EMAIL = "SAM@example.com";
     try {
       expect((await getTailedAccount(prisma))?.id).toBe(sam);
-      const board = await getLeaderboard(prisma, { currentUserId: userId });
+      const board = await getLeaderboard(prisma, { currentUserId: userId, minBets: 1 });
       expect(board.byProfit.find((r) => r.userId === userId)?.tailable).toBe(false);
     } finally {
       delete process.env.TAILING_ACCOUNT_EMAIL;
     }
-    expect((await getLeaderboard(prisma, { currentUserId: sam })).byProfit.find((r) => r.userId === userId)?.tailable).toBe(true);
+    expect((await getLeaderboard(prisma, { currentUserId: sam, minBets: 1 })).byProfit.find((r) => r.userId === userId)?.tailable).toBe(true);
   });
 
   it("split bets: half on UNDER and half on SWEEP, each pick settled on its own", async () => {
@@ -1004,7 +1016,7 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     ]);
     expect(summarize(rows)).toMatchObject({ bets: 2, won: 1, lost: 1, staked: 1, profit: 0.6 });
     // Leaderboard uses the bet's totals.
-    expect((await getLeaderboard(prisma, { currentUserId: userId })).byProfit[0]).toMatchObject({ profit: 0.6, bets: 1 });
+    expect((await getLeaderboard(prisma, { currentUserId: userId, minBets: 1 })).byProfit[0]).toMatchObject({ profit: 0.6, bets: 1 });
 
     // Settling "all" resets every pick; editing keeps results of unchanged picks.
     await updateBet(prisma, userId, matchId, { result: "PENDING" }, now);

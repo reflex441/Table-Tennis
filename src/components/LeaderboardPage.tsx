@@ -24,7 +24,7 @@ export function LeaderboardPage({ boards, currentUserId, canViewAll }: { boards:
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Leaderboard</h1>
           <p className="text-sm text-muted">
-            Everyone with a settled bet is ranked, no minimum. Results in units, so different unit sizes compare fairly.
+            Units ranking: everyone with a settled bet. ROI ranking: at least {board.minBets} settled bets. Results in units, so different unit sizes compare fairly.
           </p>
         </div>
         <div className="flex rounded-lg border border-line bg-panel p-0.5 text-xs" role="radiogroup" aria-label="Play type">
@@ -72,7 +72,16 @@ export function LeaderboardPage({ boards, currentUserId, canViewAll }: { boards:
               <span className="flex flex-wrap items-center gap-2 text-muted">
                 <span>#{me.rankProfit ?? "–"} for units</span>
                 <span>·</span>
-                <span>#{me.rankRoi ?? "–"} for ROI</span>
+                {me.rankRoi !== null ? (
+                  <span>#{me.rankRoi} for ROI</span>
+                ) : (
+                  <span className="flex items-center gap-2">
+                    <span className="h-1.5 w-28 overflow-hidden rounded-full bg-line">
+                      <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.min(100, (me.bets / board.minBets) * 100)}%` }} />
+                    </span>
+                    {Math.max(0, board.minBets - me.bets)} more settled bets to be ranked for ROI
+                  </span>
+                )}
               </span>
             )}
           </>
@@ -98,7 +107,7 @@ export function LeaderboardPage({ boards, currentUserId, canViewAll }: { boards:
           canViewAll={canViewAll}
           primary={(r) => <span className={`tabular font-semibold ${(r.roi ?? 0) > 0 ? "text-over" : (r.roi ?? 0) < 0 ? "text-under" : ""}`}>{pct(r.roi)}</span>}
           secondary={(r) => formatUnits(r.profit)}
-          empty="No settled bets yet."
+          empty={`Nobody has ${board.minBets} settled bets yet.`}
         />
       </div>
     </div>
