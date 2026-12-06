@@ -22,7 +22,7 @@ const base = (m: TtMatch, s: AlarmSettings, allowSimilar: boolean) => ({
 
 /**
  * A Matchups bot play as an alarm, the way the match sheet's Add alarm saves it at the bot's own line (74.5):
- * a Reflex Pong bot play with its units, the O/U record at that line, and the furthest line it holds at.
+ * a bot play with its units, the O/U record at that line, and the furthest line it holds at.
  */
 export function botPlayAlarm(m: TtMatch, s: AlarmSettings, allowSimilar = false, notes: string | null = null) {
   const bot = m.bot!;
@@ -35,7 +35,6 @@ export function botPlayAlarm(m: TtMatch, s: AlarmSettings, allowSimilar = false,
   return {
     ...base(m, s, allowSimilar),
     playType: "BOT" as const,
-    reflexPong: true,
     selection: bot.pick,
     pointsLine: bot.line,
     ouStats: sum?.of ? `${sum.n}/${sum.of - sum.n}` : null,
@@ -48,7 +47,7 @@ export function botPlayAlarm(m: TtMatch, s: AlarmSettings, allowSimilar = false,
   };
 }
 
-/** A sweep bot play as an alarm (a personal sweep, Reflex Pong), like the sheet's sweep Add alarm. */
+/** A sweep bot play as an alarm (a personal play, like every sweep), like the sheet's sweep Add alarm. */
 export function sweepPlayAlarm(m: TtMatch, s: AlarmSettings, allowSimilar = false) {
   const who = m.sweep!.player === "home" ? m.home.name : m.away.name;
   return {
@@ -60,7 +59,6 @@ export function sweepPlayAlarm(m: TtMatch, s: AlarmSettings, allowSimilar = fals
     ouHitRate: null,
     edge: null,
     stakeUnits: SWEEP_RULE.units,
-    reflexPong: true,
     odds: null,
     notes: `Sweep bot play: ${who} 3-0`,
   };

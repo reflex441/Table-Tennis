@@ -1,5 +1,4 @@
 "use client";
-import { ReflexPongToggle } from "./BetBits";
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -75,7 +74,6 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
     competition: "",
     startsAt: nowLocal,
     playType: "BOT" as "BOT" | "PERSONAL",
-    reflexPong: false,
     selection: "" as "" | Selection,
     pointsLine: "",
     stake: "1",
@@ -200,7 +198,6 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
           startsAt,
           timezone: tz,
           playType: f.playType,
-          reflexPong: f.reflexPong,
           selection: f.selection || null,
           pointsLine: line,
           // Kept to 4 decimals so an amount typed in money ($145 at $300 a unit) stays exact.
@@ -286,9 +283,6 @@ function PastBetForm({ onClose }: { onClose: () => void }) {
           {seg(f.playType, [["BOT", "Bot"], ["PERSONAL", "Personal"]] as const, (v) => set({ playType: v, stake: restake(f.stake, f.playType, v) }), "Play type", (v) =>
             v === "BOT" && !canBeBot(f.selection || null) ? BOT_IS_OVER_UNDER : null,
           )}
-        </div>
-        <div className="pb-0.5">
-          <ReflexPongToggle value={f.reflexPong} onChange={(v) => set({ reflexPong: v })} />
         </div>
         <label className="w-40">
           <span className="label">Pick</span>

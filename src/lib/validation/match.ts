@@ -93,8 +93,6 @@ export const matchInputSchema = z
     allowSimilar: z.boolean().default(false),
     /** BOT if the screenshot showed a pick badge; defaults from the selection. */
     playType: playTypeSchema.optional(),
-    /** Added from a bot play on the Matchups page. */
-    reflexPong: z.boolean().optional(),
     /** Planned stake in units (default 1u). */
     stakeUnits: z.number().min(0).max(1000).nullish().transform((v) => v ?? null),
     /** Planned decimal odds (the average odds from Settings when ticked). */
@@ -118,11 +116,9 @@ export const updateMatchSchema = z
     notes: optionalText(500).optional(),
     reminderMinutes: reminderMinutesSchema.optional(),
     playType: playTypeSchema.optional(),
-    /** Label it a Reflex Pong play (or not). */
-    reflexPong: z.boolean().optional(),
     /**
      * You already have these players at the new time (the same game twice): combine this one into
-     * that one instead of refusing the edit. Its bet, label, notes and missing stats move over and
+     * that one instead of refusing the edit. Its bet, notes and missing stats move over and
      * this one is deleted.
      */
     combine: z.boolean().optional(),
@@ -158,8 +154,6 @@ export const pastBetSchema = z.object({
   startsAt: isoDate,
   timezone: z.string().trim().min(1).max(64),
   playType: playTypeSchema,
-  /** Label it a Reflex Pong play. */
-  reflexPong: z.boolean().optional(),
   selection: z.enum(SELECTIONS).nullish().transform((v) => v ?? null),
   pointsLine: z.number().min(-500).max(500).nullish().transform((v) => v ?? null),
   stake: z.number().positive("Units must be more than 0").max(1000, "At most 1000 units"),

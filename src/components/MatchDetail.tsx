@@ -12,7 +12,7 @@ import { MatchEditor, type MatchFormValues } from "./MatchEditor";
 import { useSettings } from "./SettingsProvider";
 import { useNow } from "./useNow";
 import { useNotifications } from "./NotificationProvider";
-import { BetPanel, PlacedForm, PlayTypeChip, ReflexPongToggle } from "./BetBits";
+import { BetPanel, PlacedForm, PlayTypeChip } from "./BetBits";
 import { MatchNames } from "./MatchNames";
 import { ScreenshotViewer } from "./ScreenshotViewer";
 
@@ -87,7 +87,6 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
     }
   };
 
-  const [savingRp, setSavingRp] = useState(false);
   const [fillingStats, setFillingStats] = useState(false);
   // O/U stats for a match added by hand: from the two players' H2H.
   const fillStats = async () => {
@@ -99,17 +98,6 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
       notify("No H2H found", err instanceof Error ? err.message : String(err));
     } finally {
       setFillingStats(false);
-    }
-  };
-  const setReflexPong = async (reflexPong: boolean) => {
-    setSavingRp(true);
-    try {
-      const res = await api<{ match: MatchDTO }>(`/api/matches/${match.id}`, { method: "PATCH", json: { reflexPong } });
-      setMatch(res.match);
-    } catch (err) {
-      notify("Update failed", err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingRp(false);
     }
   };
 
@@ -128,7 +116,7 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
               <MatchNames match={match} />
             </h1>
             <p className="flex items-center gap-2 text-sm text-muted">
-              <PlayTypeChip playType={match.playType} reflexPong={match.reflexPong} />
+              <PlayTypeChip playType={match.playType} />
               {match.competition ?? "Unknown competition"}
             </p>
           </div>
@@ -234,7 +222,6 @@ export function MatchDetail({ initial }: { initial: MatchDTO }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Bet & profit</h2>
           <div className="flex flex-wrap items-center gap-2">
-          <ReflexPongToggle value={match.reflexPong} disabled={savingRp} onChange={(v) => void setReflexPong(v)} />
           <div className="flex rounded-lg border border-line p-0.5 text-xs" role="radiogroup" aria-label="Play type">
             {(["BOT", "PERSONAL"] as const).map((t) => (
               <button

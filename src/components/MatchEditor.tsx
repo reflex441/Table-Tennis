@@ -10,7 +10,6 @@ import { fromLocalInputValue, toLocalInputValue } from "@/lib/format";
 import type { Selection } from "@/lib/selection";
 import { DateTimeInput } from "./DateTimeInput";
 import { LeagueSelect } from "./LeagueSelect";
-import { ReflexPongToggle } from "./BetBits";
 
 export interface MatchFormValues {
   player1: string;
@@ -25,8 +24,6 @@ export interface MatchFormValues {
   ouStats: string | null;
   ouHitRate: number | null;
   edge: number | null;
-  /** Labelled a Reflex Pong play. */
-  reflexPong: boolean;
 }
 
 type Errors = Partial<Record<keyof MatchFormValues, string>>;
@@ -67,7 +64,6 @@ export function MatchEditor({
   const [ouStats, setOuStats] = useState(initial?.statistics.ouStats ?? "");
   const [ouHitRate, setOuHitRate] = useState(initial?.statistics.ouHitRate?.toString() ?? "");
   const [edge, setEdge] = useState(initial?.statistics.edge?.toString() ?? "");
-  const [reflexPong, setReflexPong] = useState(initial?.reflexPong ?? false);
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -103,7 +99,6 @@ export function MatchEditor({
       ouStats: ouStats.trim() || null,
       ouHitRate: hr as number | null,
       edge: ed as number | null,
-      reflexPong,
     };
   };
 
@@ -174,10 +169,6 @@ export function MatchEditor({
           <input className="input" inputMode="decimal" value={edge} onChange={(e) => setEdge(e.target.value)} />
         </F>
       </div>
-      <div className="flex items-center gap-2">
-        <ReflexPongToggle value={reflexPong} onChange={setReflexPong} />
-        <span className="text-[11px] text-muted">Label it one of the app&apos;s own picks.</span>
-      </div>
       <div>
         <span className="label">Reminder</span>
         <ReminderPicker value={reminder} onChange={setReminder} />
@@ -191,7 +182,7 @@ export function MatchEditor({
           {clash && (
             <>
               <p className="mt-1 text-xs text-muted">
-                The same game saved twice? Combine them: this one&apos;s bet, Reflex Pong label and notes move onto the other one, and this one is removed.
+                The same game saved twice? Combine them: this one&apos;s bet and notes move onto the other one, and this one is removed.
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => void send(true)} disabled={saving}>

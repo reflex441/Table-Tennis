@@ -13,8 +13,6 @@ export interface BetRowWithMatch extends BetRow {
   matchups: number | null;
   /** Set on the rows of a split bet: this is pick `index + 1` of `of`. */
   split: { index: number; of: number } | null;
-  /** Labelled a Reflex Pong play (the app's own picks). */
-  reflexPong: boolean;
 }
 
 /**
@@ -47,7 +45,6 @@ export async function listBetRows(prisma: PrismaClient, userId: string, opts: { 
       pointsLine: b.match.statistics?.pointsLine ?? null,
       matchups: matchupCount(b.match.statistics?.ouStats),
       split: null,
-      reflexPong: b.match.reflexPong,
     };
     if (!b.legs.length) return [base];
     return b.legs.map((l, i) => ({
@@ -66,6 +63,5 @@ export async function listBetRows(prisma: PrismaClient, userId: string, opts: { 
     }));
   });
   // Filtered per row, as the picks of one split bet can differ.
-  // Reflex Pong plays are a section of their own, never Bot or Personal.
-  return opts.playType ? all.filter((r) => r.playType === opts.playType && !r.reflexPong) : all;
+  return opts.playType ? all.filter((r) => r.playType === opts.playType) : all;
 }

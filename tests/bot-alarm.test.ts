@@ -45,8 +45,8 @@ describe("allBotPlayAlarms", () => {
 
     const [o, s, both] = plays.map((p) => p.payload);
     expect(plays[0].label).toBe("1U O74.5");
-    expect(o).toMatchObject({ playType: "BOT", reflexPong: true, selection: "OVER", pointsLine: 74.5, ouStats: "15/5", ouHitRate: 75, stakeUnits: 1, lineLimit: 77.5, odds: 1.85, reminderMinutes: 3, notes: null });
-    expect(s).toMatchObject({ playType: "PERSONAL", selection: "SWEEP", reflexPong: true, stakeUnits: 1, notes: "Sweep bot play: Away2 B. 3-0" });
+    expect(o).toMatchObject({ playType: "BOT", selection: "OVER", pointsLine: 74.5, ouStats: "15/5", ouHitRate: 75, stakeUnits: 1, lineLimit: 77.5, odds: 1.85, reminderMinutes: 3, notes: null });
+    expect(s).toMatchObject({ playType: "PERSONAL", selection: "SWEEP", stakeUnits: 1, notes: "Sweep bot play: Away2 B. 3-0" });
     expect(both).toMatchObject({ selection: "OVER", notes: "Also a sweep bot play: Away3 B. 3-0 (1U)." });
 
     // What the button sends is a valid create request.

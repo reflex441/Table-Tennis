@@ -21,6 +21,7 @@ import { SUGGESTED_LEAGUES, isSafeUrl, normalizeLeague, type LeagueLink } from "
 import { signOut } from "@/lib/sign-out";
 import type { PublicUser } from "@/lib/auth/accounts";
 import { Avatar } from "./Avatar";
+import { ReflexPongSorter } from "./ReflexPongSorter";
 import { NameFixer } from "./NameFixer";
 import { StatsFiller } from "./StatsFiller";
 import { TUTORIAL_EVENT } from "./Onboarding";
@@ -281,6 +282,7 @@ export function SettingsPage() {
         />
       </Section>
 
+      <ReflexPongSorter />
       <NameFixer />
       <StatsFiller />
 

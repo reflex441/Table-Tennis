@@ -812,7 +812,6 @@ function SweepCheck({ match, all, at }: { match: TtMatch; all: H2HMatch[]; at: D
               ouHitRate: null,
               edge: null,
               stakeUnits: SWEEP_RULE.units,
-              reflexPong: true,
               odds: null,
               notes: `Sweep bot play: ${who} 3-0`,
             },
@@ -842,7 +841,7 @@ function SweepCheck({ match, all, at }: { match: TtMatch; all: H2HMatch[]; at: D
         </button>
       </div>
       <p className="mt-1 text-xs text-muted">
-        {who} won 3-0 in {best.rate}% of {meetings} meetings and {best.recentRate}% of the last {SWEEP_RULE.recent}. Added as a Reflex Pong play (a personal sweep, like every sweep).
+        {who} won 3-0 in {best.rate}% of {meetings} meetings and {best.recentRate}% of the last {SWEEP_RULE.recent}. Added as a personal play, like every sweep.
       </p>
       {state.done && <p className="mt-1 text-[11px] text-over">{state.done}</p>}
       {state.error && <p className="mt-1 text-[11px] text-under">{state.error}</p>}
@@ -857,7 +856,7 @@ function SweepCheck({ match, all, at }: { match: TtMatch; all: H2HMatch[]; at: D
 function AddAlarm({ match, h2h, all, bot, stake, line }: { match: TtMatch; h2h: H2HMatch[]; all: H2HMatch[]; bot: BotPlay | null; stake: number; line: number }) {
   const { settings } = useSettings();
   const [state, setState] = useState<{ busy: boolean; done?: string; error?: string }>({ busy: false });
-  // A bot play always goes on as one (a Reflex Pong play): at the line set while it holds there, else at
+  // A bot play always goes on as one: at the line set while it holds there, else at
   // its own line (74.5) with how far it holds, so the alarm still says whether to bet. Anything else: personal.
   const asBot = bot !== null;
   const holds = bot !== null && botHoldsAt(bot, line);
@@ -885,7 +884,6 @@ function AddAlarm({ match, h2h, all, bot, stake, line }: { match: TtMatch; h2h: 
               screenshotIds: [],
               allowSimilar,
               playType: asBot ? "BOT" : "PERSONAL",
-              reflexPong: asBot,
               selection: pick,
               pointsLine: pick ? pickLine : null,
               ouStats: s.over.of ? `${s.over.n}/${s.over.of - s.over.n}` : null,
@@ -905,7 +903,7 @@ function AddAlarm({ match, h2h, all, bot, stake, line }: { match: TtMatch; h2h: 
       if (r.status === "created")
         setState({
           busy: false,
-          done: `Alarm set ${settings.defaultReminderMinutes} min before${asBot ? ` · Reflex Pong ${units}U ${bot.pick} ${pickLine}, ${limitText(bot.pick, bot.limit)}` : pick ? ` · ${pick} ${line}` : ""}`,
+          done: `Alarm set ${settings.defaultReminderMinutes} min before${asBot ? ` · Bot play ${units}U ${bot.pick} ${pickLine}, ${limitText(bot.pick, bot.limit)}` : pick ? ` · ${pick} ${line}` : ""}`,
         });
       else setState({ busy: false, error: r.message ?? "Couldn't add it." });
     } catch (err) {
@@ -916,7 +914,7 @@ function AddAlarm({ match, h2h, all, bot, stake, line }: { match: TtMatch; h2h: 
     <div className="mt-3">
       <button type="button" className="btn w-full bg-amber-400 py-2.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60" disabled={state.busy || Boolean(state.done)} onClick={() => void add()}>
         {state.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : state.done ? <Check className="h-4 w-4" /> : <BellPlus className="h-4 w-4" />}
-        {state.done ? "Added to your dashboard" : asBot ? `Add alarm · Reflex Pong ${units}U ${bot.pick} ${pickLine}` : "Add alarm"}
+        {state.done ? "Added to your dashboard" : asBot ? `Add alarm · Bot play ${units}U ${bot.pick} ${pickLine}` : "Add alarm"}
       </button>
       {state.done && <p className="mt-1 text-center text-[11px] text-over">{state.done}</p>}
       {state.error && <p className="mt-1 text-center text-[11px] text-under">{state.error}</p>}
@@ -924,8 +922,8 @@ function AddAlarm({ match, h2h, all, bot, stake, line }: { match: TtMatch; h2h: 
         <p className="mt-1 text-center text-[11px] text-muted">
           {asBot
             ? holds
-              ? `Adds it as a Reflex Pong play (a bot play): ${units}U ${bot.pick} ${pickLine}, still one ${limitText(bot.pick, bot.limit)}.`
-              : `${line} is past ${bot.limit}, so it's added at ${bot.line} as a Reflex Pong play, still one ${limitText(bot.pick, bot.limit)}: at the alarm, bet only if the line is ${bot.limit} or ${bot.pick === "OVER" ? "lower" : "higher"}.`
+              ? `Adds it as a bot play: ${units}U ${bot.pick} ${pickLine}, still one ${limitText(bot.pick, bot.limit)}.`
+              : `${line} is past ${bot.limit}, so it's added at ${bot.line} as a bot play, still one ${limitText(bot.pick, bot.limit)}: at the alarm, bet only if the line is ${bot.limit} or ${bot.pick === "OVER" ? "lower" : "higher"}.`
               : "Uses the O/U at the line and period below as the pick (a personal play)."}
         </p>
       )}

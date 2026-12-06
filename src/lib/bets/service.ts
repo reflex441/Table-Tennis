@@ -186,8 +186,6 @@ export async function createPastBet(
   const dedupeKey = matchDedupeKey(input.player1, input.player2, startsAt);
   const existing = await prisma.match.findUnique({ where: { userId_dedupeKey: { userId, dedupeKey } }, select: { id: true } });
   if (existing) {
-    // Added to a match you already have: label it Reflex Pong when asked (never takes the label off).
-    if (input.reflexPong) await prisma.match.update({ where: { id: existing.id }, data: { reflexPong: true } });
     return { matchId: existing.id, combined: true, ...(await addPickToMatch(prisma, userId, existing.id, input, now)) };
   }
   const result = input.result as BetResult;
@@ -206,7 +204,6 @@ export async function createPastBet(
       timezone: input.timezone,
       dedupeKey,
       playType: playTypeFor(input.selection, input.playType),
-      reflexPong: input.reflexPong ?? false,
       stakeUnits: totals?.stake ?? input.stake,
       odds: totals ? null : input.odds,
       statistics: { create: { selection: input.selection, pointsLine: input.pointsLine, ouStats: ou.ouStats, ouHitRate: ou.ouHitRate } },
@@ -406,7 +403,6 @@ const combinableSelect = {
   timezone: true,
   notes: true,
   playType: true,
-  reflexPong: true,
   stakeUnits: true,
   odds: true,
   statistics: true,
@@ -461,7 +457,7 @@ function betPicks(m: Combinable): PastBetInput[] {
  * a bet from a slip that showed another time, found when you edit one to the
  * other's time. `from`'s bet joins `into` the way a scanned bet joins a match you
  * already have (in place of the auto-filled pick; a different pick makes a split
- * bet), its Reflex Pong label, notes, screenshots and the stats `into` is missing
+ * bet), its notes, screenshots and the stats `into` is missing
  * go with it, and `from` is deleted. Refused before anything changes when both
  * have a bet on the same pick: then one of them has to be deleted by hand.
  */
@@ -523,7 +519,6 @@ export async function combineMatches(prisma: PrismaClient, userId: string, fromI
     }
   }
   const data: Prisma.MatchUpdateInput = {
-    ...(from.reflexPong && !into.reflexPong ? { reflexPong: true } : {}),
     ...(from.notes && from.notes !== into.notes ? { notes: [into.notes, from.notes].filter(Boolean).join("\n").slice(0, 500) } : {}),
     ...(!into.competition && from.competition ? { competition: from.competition } : {}),
     ...(fill.selection ? { playType: playTypeFor(mine?.selection as Selection, from.playType), stakeUnits: from.stakeUnits, odds: from.odds } : {}),

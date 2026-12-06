@@ -36,8 +36,6 @@ export interface Candidate {
   edge: string;
   /** BOT when the screenshot showed a pick badge (OVER / UNDER / SWEEP), else PERSONAL. */
   playType: "BOT" | "PERSONAL";
-  /** Labelled a Reflex Pong play (ticked by hand). */
-  reflexPong: boolean;
   /** Stake in units (default 1u). */
   stakeUnits: string;
   /** Decimal odds; pre-filled with the average odds from Settings when ticked. */
@@ -120,7 +118,6 @@ function baseCandidate(m: ExtractedMatch, shot: ScreenshotContext, settings: Set
     ouHitRate: numStr(m.ouHitRate),
     edge: numStr(m.edge),
     playType,
-    reflexPong: false,
     ...defaultBet(settings, playType),
     // The badge's units, e.g. "1.5U OVER (...)" -> 1.5u (otherwise 1u).
     ...(m.stakeUnits && m.stakeUnits > 0 ? { stakeUnits: String(m.stakeUnits) } : {}),
@@ -159,7 +156,6 @@ export function emptyCandidate(shotId: string | null, settings: SettingsDTO): Ca
     ouHitRate: "",
     edge: "",
     playType: "PERSONAL",
-    reflexPong: false,
     ...defaultBet(settings, "PERSONAL"),
     reminderMinutes: settings.defaultReminderMinutes,
     confidence: null,
@@ -233,7 +229,6 @@ export function mergeCandidates(primary: Candidate, secondary: Candidate): Candi
     ouHitRate: (merged.ouHitRate as string | null) ?? "",
     edge: (merged.edge as string | null) ?? "",
     playType: primary.playType === "BOT" || secondary.playType === "BOT" ? "BOT" : "PERSONAL",
-    reflexPong: primary.reflexPong || secondary.reflexPong,
     // A bot play's units (badge, or 1u) beat the default of a personal play.
     stakeUnits: (primary.playType === "PERSONAL" && sec.playType === "BOT" ? sec.stakeUnits : primary.stakeUnits) || secondary.stakeUnits,
     odds: primary.odds || secondary.odds,
@@ -310,7 +305,6 @@ export function candidateToPayload(c: Candidate, timezone: string) {
     ouHitRate: num(c.ouHitRate),
     edge: num(c.edge),
     playType: c.playType,
-    reflexPong: c.reflexPong,
     stakeUnits: (() => {
       const v = optNumber(c.stakeUnits, 0, 1000);
       return v === "invalid" || !v ? defaultUnits(c.playType) : v;

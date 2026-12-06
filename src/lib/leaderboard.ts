@@ -76,17 +76,15 @@ export async function getLeaderboard(
 ): Promise<Leaderboard> {
   const minBets = opts.minBets ?? LEADERBOARD_MIN_BETS;
   // The settled bets to count. "All" counts whole bets; Bot / Personal count each pick of a
-  // split bet on its own (a bot UNDER + a personal SWEEP is one of each), like the Profit page,
-  // and leave out Reflex Pong plays (a section of their own).
+  // split bet on its own (a bot UNDER + a personal SWEEP is one of each), like the Profit page.
   const source = opts.playType
     ? Prisma.sql`
         SELECT m."userId", b."result", b."stake", b."profit", m."playType"
           FROM "Bet" b JOIN "Match" m ON m."id" = b."matchId"
-         WHERE NOT EXISTS (SELECT 1 FROM "BetLeg" l WHERE l."betId" = b."id") AND NOT m."reflexPong"
+         WHERE NOT EXISTS (SELECT 1 FROM "BetLeg" l WHERE l."betId" = b."id")
         UNION ALL
         SELECT m."userId", l."result", l."stake", l."profit", COALESCE(l."playType", m."playType")
-          FROM "BetLeg" l JOIN "Bet" b ON b."id" = l."betId" JOIN "Match" m ON m."id" = b."matchId"
-         WHERE NOT m."reflexPong"`
+          FROM "BetLeg" l JOIN "Bet" b ON b."id" = l."betId" JOIN "Match" m ON m."id" = b."matchId"`
     : Prisma.sql`SELECT m."userId", b."result", b."stake", b."profit", m."playType" FROM "Bet" b JOIN "Match" m ON m."id" = b."matchId"`;
   const typeFilter = opts.playType ? Prisma.sql`AND p."playType" = ${opts.playType}::"PlayType"` : Prisma.empty;
   const raw = await prisma.$queryRaw<RawRow[]>(Prisma.sql`

@@ -9,7 +9,6 @@ import { DateTimeInput } from "@/components/DateTimeInput";
 import { LeagueSelect } from "@/components/LeagueSelect";
 import { BOT_IS_OVER_UNDER, canBeBot } from "@/lib/selection";
 import { restake } from "@/lib/bets/profit";
-import { ReflexPongToggle } from "@/components/BetBits";
 
 interface Props {
   candidate: Candidate;
@@ -174,7 +173,6 @@ export function CandidateForm({ candidate: c, validation, timezone, index, merge
             </button>
           ))}
         </div>
-        <ReflexPongToggle value={c.reflexPong} onChange={(v) => onChange({ reflexPong: v })} />
         <label className="flex items-center gap-1 text-muted">
           Stake
           <input

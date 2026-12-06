@@ -86,7 +86,6 @@ export async function createMatchWithAlarm(
         userId,
         copiedFromUserId: opts.copiedFromUserId ?? null,
         playType,
-        reflexPong: input.reflexPong ?? false,
         // No units given (e.g. added by hand): 1u for a bot play, 0.75u for a personal play.
         stakeUnits: input.stakeUnits ?? defaultUnits(playType),
         odds: input.odds,
@@ -236,7 +235,6 @@ export async function updateMatch(prisma: PrismaClient, userId: string, id: stri
         ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
         ...(playType !== existing.playType ? { playType } : {}),
-        ...(input.reflexPong !== undefined ? { reflexPong: input.reflexPong } : {}),
         ...(Object.keys(statsUpdate).length
           ? { statistics: { upsert: { create: statsUpdate, update: statsUpdate } } }
           : {}),
@@ -381,7 +379,6 @@ export function toMatchDTO(m: MatchWithRelations): MatchDTO {
     createdAt: m.createdAt.toISOString(),
     screenshotIds: m.sources.map((s) => s.screenshotId),
     playType: m.playType,
-    reflexPong: m.reflexPong,
     stakeUnits: m.stakeUnits,
     copiedFrom: m.copiedFrom ? { id: m.copiedFrom.id, name: m.copiedFrom.name } : null,
     odds: m.odds,
