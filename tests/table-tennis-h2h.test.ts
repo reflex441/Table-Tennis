@@ -222,11 +222,37 @@ describe("H2H stats", () => {
     expect(moneyline([], { homeOdds: null, awayOdds: null }).a).toBeNull();
   });
 
-  it("EDGE: the H2H hit rate against the bookmaker's chance at its line", () => {
-    // Over 74.5 in 3 of 5 = 60%; odds 1.833 / 1.909 -> over 51% after the margin -> +9 on the OVER.
-    expect(edge(h2h, { totalLine: 74.5, overOdds: 1.833, underOdds: 1.909 })).toEqual({ side: "OVER", edge: 9, hitRate: 60, implied: 51 });
-    expect(edge(h2h, { totalLine: 89.5, overOdds: 1.833, underOdds: 1.909 })).toMatchObject({ side: "UNDER", hitRate: 60 }); // over 89.5: 97 and 90 only
-    expect(edge(h2h.slice(0, 4), { totalLine: 74.5, overOdds: 1.833, underOdds: 1.909 })).toBeNull();
-    expect(edge(h2h, { totalLine: null, overOdds: null, underOdds: null })).toBeNull();
+  it("EDGE: the weighted signals toward the side more meetings went", () => {
+    // O: 100 points, a split, first set 20, 5 sets. U: 42 points, a 3-0, first set 14.
+    const O = () => m("11-9 9-11 11-9 9-11 11-9");
+    const U = () => m("11-3 11-3 11-3");
+    const over = edge([U(), O(), O(), O(), O(), O(), O(), O(), O(), U()]);
+    // Every rate toward the over is 80% -> 0.6, the sample 10/80 = 0.125:
+    // (0.6 x (2.5 + 1.5 + 1 + 0.75 + 0.5 + 0.5 + 0.5 + 0.25) + 0.125 x 1.5) / 9 = 52%.
+    expect(over).toMatchObject({ side: "OVER", edge: 52, meetings: 10 });
+    expect(over!.signals.map((x) => [x.label, x.pct, x.score, x.weight])).toEqual([
+      ["H2H O/U rate", 80, 0.6, 2.5],
+      ["Sample size (10/80)", 13, 0.125, 1.5],
+      ["Last 20", 80, 0.6, 1.5],
+      ["Last 10", 80, 0.6, 1],
+      ["Last 5", 80, 0.6, 0.75],
+      ["No sweep", 80, 0.6, 0.5],
+      ["Split", 80, 0.6, 0.5],
+      ["1st set over 18.5", 80, 0.6, 0.5],
+      ["5 sets (last 20)", 80, 0.6, 0.25],
+    ]);
+    // The same the other way: sweeps, no splits and short first sets point under.
+    expect(edge([U(), U(), U(), U(), O()])).toMatchObject({ side: "UNDER", edge: 51 });
+    // A tie is UNDER, and anything pointing the other way scores 0 (splits for an under lean).
+    const splitUnder = () => m("11-9 9-11 11-3"); // 54 points, a split
+    const under = edge([splitUnder(), splitUnder(), splitUnder(), O(), O(), O()])!;
+    expect(under.side).toBe("UNDER");
+    expect(under.signals.find((x) => x.label === "No split")).toMatchObject({ pct: 0, score: 0 });
+    expect(under.signals.find((x) => x.label === "H2H O/U rate")).toMatchObject({ pct: 50, score: 0 });
+    // Fewer than 5 meetings: no EDGE. A higher line flips it.
+    expect(edge([O(), O(), O(), O()])).toBeNull();
+    expect(edge(h2h, 89.5)).toMatchObject({ side: "UNDER" }); // over 89.5: 97 and 90 only
+    // 80+ meetings all one way: 100.
+    expect(edge(Array.from({ length: 80 }, O))).toMatchObject({ side: "OVER", edge: 100 });
   });
 });

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { DateTime } from "luxon";
+import { edgeTone } from "@/lib/tt/h2h";
 import { BellPlus, Check, LayoutGrid, Loader2, Rows3, Search, Swords, TriangleAlert } from "lucide-react";
 import type { TtMatch, TtMatchDetail } from "@/lib/tt/queries";
 import type { SyncStatus } from "@/lib/tt/sync";
@@ -350,14 +351,20 @@ function EdgeBar({ match: m }: { match: TtMatch }) {
   return (
     <>
       <span className="h-1.5 w-full overflow-hidden rounded-full bg-line">
-        {m.edge && <span className={`block h-full rounded-full ${m.edge.edge >= 10 ? "bg-over" : m.edge.edge >= 5 ? "bg-lime-400" : "bg-warn"}`} style={{ width: `${Math.min(100, m.edge.edge * 3)}%` }} />}
+        {m.edge && <span className={`block h-full rounded-full ${EDGE_BAR[edgeTone(m.edge.edge)]}`} style={{ width: `${Math.max(2, m.edge.edge)}%` }} />}
       </span>
       <span className="shrink-0 text-center text-xs tabular text-muted">{m.edge ? `${m.edge.edge}% ${m.edge.side === "OVER" ? "O" : "U"}` : "—"}</span>
     </>
   );
 }
 
-const edgeTitle = (m: TtMatch) => (m.edge ? `EDGE ${m.edge.side}: H2H ${m.edge.hitRate}% vs the odds' ${m.edge.implied}%` : "EDGE needs BetsAPI's odds and 5+ meetings");
+/** Green at 70+, gold at 50-69, grey below. */
+const EDGE_BAR = { strong: "bg-over", fair: "bg-amber-400", weak: "bg-slate-500" } as const;
+
+const edgeTitle = (m: TtMatch) =>
+  m.edge
+    ? `EDGE ${m.edge.edge}% ${m.edge.side} at ${m.line} (${m.edge.meetings} meetings):\n${m.edge.signals.map((x) => `${x.label}: ${x.pct}% → ${Math.round(x.score * 100)} (×${x.weight})`).join("\n")}`
+    : "EDGE needs 5+ meetings with scores";
 
 /** The compact card view: players, odds and start on top, then the numbers that matter most. */
 function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; timezone: string; active: boolean; onOpen: () => void }) {

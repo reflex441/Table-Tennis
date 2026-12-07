@@ -28,10 +28,11 @@ export function botPlayAlarm(m: TtMatch, s: AlarmSettings, allowSimilar = false,
   const bot = m.bot!;
   // The list's summary is at m.line (74.5, the bot's line too).
   const sum = m.line === bot.line ? m.summary.over : null;
-  // BetsAPI's over/under odds and the EDGE are for its own line: only with a pick at that exact line.
+  // BetsAPI's over/under odds are for its own line: only with a pick at that exact line.
   const atBookLine = m.odds.totalLine !== null && bot.line === m.odds.totalLine;
   const pickOdds = !atBookLine ? null : bot.pick === "OVER" ? m.odds.overOdds : m.odds.underOdds;
-  const e = atBookLine ? m.edge : null;
+  // The list's EDGE is at m.line (74.5, the bot's line too).
+  const e = m.line === bot.line ? m.edge : null;
   return {
     ...base(m, s, allowSimilar),
     playType: "BOT" as const,

@@ -170,7 +170,7 @@ async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): 
         odds,
         line,
         summary,
-        edge: edge(h2h, odds),
+        edge: edge(h2h, line),
         bot: withToday(botPlay(h2h, r.time), favourite, today),
         sweep: sweepPlay(h2h, r.time),
         form,

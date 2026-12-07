@@ -11,6 +11,8 @@ import {
   SET_SCORES,
   correctScores,
   edge,
+  edgeTone,
+  type EdgeResult,
   inPeriod,
   moneyline,
   rollingWindows,
@@ -183,7 +185,7 @@ function SheetContent({
   const counts = useMemo(() => Object.fromEntries(PERIODS.map((p) => [p.id, inPeriod(all, p.id, tz).length])) as Record<Period, number>, [all, tz]);
   const h2h = useMemo(() => inPeriod(all, period, tz), [all, period, tz]);
   const s = useMemo(() => summarize(h2h, line), [h2h, line]);
-  const periodEdge = useMemo(() => edge(h2h, match.odds), [h2h, match.odds]);
+  const periodEdge = useMemo(() => edge(h2h, line), [h2h, line]);
   // The bot rule always uses every meeting stored, whatever period is picked.
   const at = useMemo(() => new Date(match.time), [match.time]);
   const bot = useMemo(() => (detail ? withToday(botPlay(all, at), match.favourite, todayH2H(all, at)) : match.bot), [detail, all, at, match.bot, match.favourite]);
@@ -331,14 +333,7 @@ function SheetContent({
               <StatCard title="Sweep rate" rate={s.sweep} sub={`${s.sweep.n} of ${s.sweep.of} matches`} plain />
               <StatCard title="Split rate" rate={s.split} sub={`${s.split.n} of ${s.split.of} matches (1-1 after two sets)`} plain />
             </div>
-            {periodEdge && (
-              <p className="mt-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
-                <span className={`font-semibold ${periodEdge.edge >= 5 ? "text-over" : "text-warn"}`}>
-                  EDGE {periodEdge.edge}% {periodEdge.side}
-                </span>{" "}
-                from BetsAPI&apos;s odds: the {periodEdge.side === "OVER" ? "over" : "under"} hit {periodEdge.hitRate}% of these meetings, the odds give it {periodEdge.implied}% (margin removed).
-              </p>
-            )}
+            {periodEdge && <EdgeBreakdown e={periodEdge} line={line} />}
             <p className="mt-1 text-[11px] text-muted">Moving the line works out every O/U figure on this sheet again. Average {s.avgPoints ?? "–"} points.</p>
           </Section>
 
@@ -868,7 +863,7 @@ function AddAlarm({ match, h2h, all, bot, stake, line }: { match: TtMatch; h2h: 
     // BetsAPI's over/under odds are for its own line, so they only go with a pick at that exact line.
     const atBookLine = match.odds.totalLine !== null && line === match.odds.totalLine;
     const pickOdds = !atBookLine ? null : pick === "OVER" ? match.odds.overOdds : pick === "UNDER" ? match.odds.underOdds : null;
-    const e = atBookLine ? edge(h2h, match.odds) : null;
+    const e = edge(asBot ? all : h2h, pickLine);
     const send = (allowSimilar: boolean) =>
       api<{ results: { status: string; message?: string }[] }>("/api/matches", {
         method: "POST",
@@ -938,5 +933,47 @@ function TodayForm({ form }: { form: PlayerForm }) {
     <span className="tabular text-text">
       {form.won}-{form.lost}
     </span>
+  );
+}
+
+/** EDGE at the line on screen: the score, its bar, and each signal with its weight. */
+function EdgeBreakdown({ e, line }: { e: EdgeResult; line: number }) {
+  const tone = edgeTone(e.edge);
+  return (
+    <details className="mt-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted">
+      <summary className="flex cursor-pointer list-none items-center gap-2">
+        <span className={`font-semibold ${tone === "strong" ? "text-over" : tone === "fair" ? "text-amber-300" : "text-muted"}`}>
+          EDGE {e.edge}% {e.side}
+        </span>
+        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
+          <span className={`block h-full rounded-full ${tone === "strong" ? "bg-over" : tone === "fair" ? "bg-amber-400" : "bg-slate-500"}`} style={{ width: `${Math.max(2, e.edge)}%` }} />
+        </span>
+        <span className="shrink-0 text-[11px]">how it&apos;s worked out</span>
+      </summary>
+      <p className="mt-2">
+        {e.meetings} meetings at {line}: more went {e.side === "OVER" ? "over" : "under"}, so each signal is scored toward {e.side === "OVER" ? "the over" : "the under"} as (rate − 50%) × 2 (0 when it points
+        the other way), and EDGE is their weighted average.
+      </p>
+      <table className="mt-1.5 w-full tabular">
+        <thead className="text-[11px]">
+          <tr>
+            <th className="py-0.5 text-left font-medium">Signal</th>
+            <th className="py-0.5 text-right font-medium">Rate</th>
+            <th className="py-0.5 text-right font-medium">Score</th>
+            <th className="py-0.5 text-right font-medium">Weight</th>
+          </tr>
+        </thead>
+        <tbody>
+          {e.signals.map((x) => (
+            <tr key={x.label} className="text-text">
+              <td className="py-0.5">{x.label}</td>
+              <td className="py-0.5 text-right">{x.pct}%</td>
+              <td className="py-0.5 text-right">{Math.round(x.score * 100)}</td>
+              <td className="py-0.5 text-right text-muted">×{x.weight}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
   );
 }

@@ -240,36 +240,69 @@ export function moneyline(matches: H2HMatch[], odds: { homeOdds: number | null; 
   };
 }
 
-export interface EdgeResult {
-  side: "OVER" | "UNDER";
-  /** How many percentage points the H2H hit rate is above the bookmaker's (margin removed). */
-  edge: number;
-  hitRate: number;
-  implied: number;
+export interface EdgeSignal {
+  label: string;
+  weight: number;
+  /** The rate toward the EDGE side (0-100), or the sample size as a % of 80 meetings. */
+  pct: number;
+  /** (rate - 50%) x 2, 0 when it points the other way; the sample size is n / 80 (at most 1). */
+  score: number;
 }
 
-/**
- * EDGE at the bookmaker's line: the H2H over (or under) rate minus the chance
- * the bookmaker's odds give it, whichever side is better. Needs the
- * bookmaker's total line and both odds, and at least 5 meetings with scores.
- */
-export function edge(matches: H2HMatch[], odds: { totalLine: number | null; overOdds: number | null; underOdds: number | null }): EdgeResult | null {
-  const { totalLine, overOdds, underOdds } = odds;
-  const scored = withPoints(matches);
-  if (totalLine === null || !overOdds || !underOdds || overOdds <= 1 || underOdds <= 1 || scored.length < 5) return null;
-  const io = 1 / overOdds;
-  const iu = 1 / underOdds;
-  const impliedOver = io / (io + iu);
-  const hitOver = scored.filter((m) => totalPoints(m) > totalLine).length / scored.length;
-  const over = hitOver - impliedOver;
-  const side = over >= 0 ? "OVER" : "UNDER";
-  return {
-    side,
-    edge: Math.round(Math.abs(over) * 100),
-    hitRate: Math.round((side === "OVER" ? hitOver : 1 - hitOver) * 100),
-    implied: Math.round((side === "OVER" ? impliedOver : 1 - impliedOver) * 100),
-  };
+export interface EdgeResult {
+  side: "OVER" | "UNDER";
+  /** 0-100: the weighted average of the signals' scores. */
+  edge: number;
+  /** Meetings with scores it's worked out from. */
+  meetings: number;
+  /** The signals used (a smaller one with fewer than 5 meetings of data is left out). */
+  signals: EdgeSignal[];
 }
+
+/** EDGE weights; the smaller signals need EDGE_MIN_DATA meetings of data. */
+export const EDGE_WEIGHTS = { overall: 2.5, sample: 1.5, last20: 1.5, last10: 1, last5: 0.75, sweep: 0.5, split: 0.5, firstSet: 0.5, fiveSets: 0.25 } as const;
+export const EDGE_MIN_MEETINGS = 5;
+/** Meetings for a full sample-size score. */
+export const EDGE_FULL_SAMPLE = 80;
+
+/**
+ * EDGE at a total points line (74.5 on the list): how strongly the H2H leans one way, 0-100.
+ * The side is the one more meetings went (a tie is UNDER); each signal's rate toward that
+ * side scores (rate - 50%) x 2 (0 if it points the other way); the score is their weighted
+ * average x 100. Fewer sweeps, more splits, more first sets over 18.5 and more 5-setters
+ * point OVER. Needs 5+ meetings with scores. Matches newest first.
+ */
+export function edge(matches: H2HMatch[], line: number = DEFAULT_LINE): EdgeResult | null {
+  const scored = withPoints(matches);
+  if (scored.length < EDGE_MIN_MEETINGS) return null;
+  const overs = scored.filter((m) => totalPoints(m) > line).length;
+  const side = overs > scored.length - overs ? "OVER" : "UNDER";
+  const toward = (ms: H2HMatch[]) => ms.filter((m) => totalPoints(m) > line === (side === "OVER")).length / ms.length;
+  // A rate that points OVER when high (split, first set, 5 sets), or UNDER when high (sweeps).
+  const lean = (n: number, of: number, overWhenHigh: boolean) => (overWhenHigh === (side === "OVER") ? n / of : 1 - n / of);
+  const score = (r: number) => Math.max(0, (r - 0.5) * 2);
+  const signals: EdgeSignal[] = [];
+  const add = (label: string, weight: number, rate: number, s = score(rate)) => signals.push({ label, weight, pct: Math.round(rate * 100), score: Math.round(s * 1000) / 1000 });
+  const W = EDGE_WEIGHTS;
+  add("H2H O/U rate", W.overall, toward(scored));
+  const sample = Math.min(1, scored.length / EDGE_FULL_SAMPLE);
+  add(`Sample size (${scored.length}/${EDGE_FULL_SAMPLE})`, W.sample, sample, sample);
+  add("Last 20", W.last20, toward(scored.slice(0, 20)));
+  add("Last 10", W.last10, toward(scored.slice(0, 10)));
+  add("Last 5", W.last5, toward(scored.slice(0, 5)));
+  const enough = (of: number) => of >= EDGE_MIN_MEETINGS;
+  if (enough(matches.length)) add(side === "OVER" ? "No sweep" : "Sweep", W.sweep, lean(matches.filter(isSweep).length, matches.length, false));
+  if (enough(scored.length)) add(side === "OVER" ? "Split" : "No split", W.split, lean(scored.filter(isSplit).length, scored.length, true));
+  if (enough(scored.length)) add(side === "OVER" ? "1st set over 18.5" : "1st set under 18.5", W.firstSet, lean(scored.filter((m) => firstSetPoints(m) > 18.5).length, scored.length, true));
+  const recent = matches.slice(0, 20);
+  if (enough(recent.length)) add(side === "OVER" ? "5 sets (last 20)" : "Under 5 sets (last 20)", W.fiveSets, lean(recent.filter(isFiveSets).length, recent.length, true));
+  const weights = signals.reduce((a, x) => a + x.weight, 0);
+  const total = signals.reduce((a, x) => a + x.weight * x.score, 0);
+  return { side, edge: Math.round((total / weights) * 100), meetings: scored.length, signals };
+}
+
+/** EDGE bar colour: green at 70+, gold at 50-69, grey below. */
+export const edgeTone = (score: number) => (score >= 70 ? "strong" : score >= 50 ? "fair" : "weak");
 
 /** Decimal odds as American (+130 / -189), the way the match list shows them. */
 export function americanOdds(decimal: number | null): string | null {
