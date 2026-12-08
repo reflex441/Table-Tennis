@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { DateTime } from "luxon";
 import { edgeTone } from "@/lib/tt/h2h";
+import { TONE_CLASS, firstSetTone, h2hTone, ouTone, overtimeTone, splitTone, sweepTone, type Tone } from "@/lib/tt/stat-tones";
 import { BellPlus, Check, LayoutGrid, Loader2, Rows3, Search, Swords, TriangleAlert } from "lucide-react";
 import type { TtMatch, TtMatchDetail } from "@/lib/tt/queries";
 import type { SyncStatus } from "@/lib/tt/sync";
@@ -357,14 +358,10 @@ function BotPill({ match: m, className = "" }: { match: TtMatch; className?: str
   );
 }
 
-/**
- * "51%". Only the O/U % is coloured (green at 55%+, red at 45% or less, amber
- * between), like EDGE; every other number is plain, so those two stand out.
- */
-function Pct({ r, strong = false, colour = false }: { r: Rate; strong?: boolean; colour?: boolean }) {
+/** "51%" in its colour (see lib/tt/stat-tones). */
+function Pct({ r, strong = false, tone = "plain" }: { r: Rate; strong?: boolean; tone?: Tone }) {
   if (r.pct === null) return <span className="text-muted">–</span>;
-  const tone = !colour ? "text-text" : r.pct >= 55 ? "text-over" : r.pct <= 45 ? "text-under" : "text-warn";
-  return <span className={`tabular ${strong ? "font-semibold" : ""} ${tone}`}>{r.pct}%</span>;
+  return <span className={`tabular ${strong ? "font-semibold" : ""} ${TONE_CLASS[tone]}`}>{r.pct}%</span>;
 }
 
 /** The EDGE bar and its value, the one other coloured number. */
@@ -429,9 +426,9 @@ function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; tim
         ) : (
           <>
             <span className="flex flex-wrap gap-1.5">
-              {pill("H2H", s.matches)}
-              {pill(`O/U ${m.line}`, <Pct r={s.over} colour />)}
-              {pill("Sweep", <Pct r={s.sweep} />)}
+              {pill("H2H", <span className={TONE_CLASS[h2hTone(s.matches)]}>{s.matches}</span>)}
+              {pill(`O/U ${m.line}`, <Pct r={s.over} tone={ouTone(s.over.pct)} />)}
+              {pill("Sweep", <Pct r={s.sweep} tone={sweepTone(s.sweep.pct)} />)}
               {s.lastPoints !== null && pill("Last", `${s.lastPoints} pts`)}
             </span>
             <span className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-xs text-muted" title={edgeTitle(m)}>
@@ -494,19 +491,19 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
             <span className="col-span-2 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs md:col-span-1 md:grid-cols-1">
               <span className="flex items-center">
                 {label("H2H")}
-                <span className="font-semibold tabular text-text">{s.matches}</span>
+                <span className={`font-semibold tabular ${TONE_CLASS[h2hTone(s.matches)]}`}>{s.matches}</span>
               </span>
               <span className="flex items-center">
                 {label("Sweep")}
-                <Pct r={s.sweep} />
+                <Pct r={s.sweep} tone={sweepTone(s.sweep.pct)} />
               </span>
               <span className="flex items-center">
                 {label("O18.5")}
-                <Pct r={s.firstSetOver} />
+                <Pct r={s.firstSetOver} tone={firstSetTone(s.firstSetOver.pct)} />
               </span>
               <span className="flex items-center">
                 {label("OT")}
-                <span className="tabular text-text">
+                <span className={`tabular ${TONE_CLASS[overtimeTone(s.overtimePerMatch)]}`}>
                   {s.overtimePerMatch ?? "–"} · {s.overtimeSets.pct ?? "–"}%
                 </span>
               </span>
@@ -514,8 +511,8 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
             <span className="col-span-2 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs md:col-span-1 md:grid-cols-1">
               <span className="flex items-center">
                 {label(`O/U ${m.line}`)}
-                <span className="tabular text-text">
-                  {s.over.n}/{s.over.of - s.over.n} · <Pct r={s.over} colour strong />
+                <span className={`tabular ${TONE_CLASS[ouTone(s.over.pct)]}`}>
+                  {s.over.n}/{s.over.of - s.over.n} · <Pct r={s.over} tone={ouTone(s.over.pct)} strong />
                 </span>
               </span>
               <span className="flex items-center" title="Average total points of their meetings">
@@ -524,7 +521,7 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
               </span>
               <span className="flex items-center">
                 {label("Split")}
-                <Pct r={s.split} />
+                <Pct r={s.split} tone={splitTone(s.split.pct)} />
               </span>
               <span className="flex items-center">
                 {label("5-set")}
