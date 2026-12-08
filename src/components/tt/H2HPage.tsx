@@ -503,7 +503,7 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
               </span>
               <span className="flex items-center">
                 {label("OT")}
-                <span className={`tabular ${TONE_CLASS[overtimeTone(s.overtimePerMatch)]}`}>
+                <span className={`tabular ${TONE_CLASS[overtimeTone(s.overtimeSets.pct)]}`}>
                   {s.overtimePerMatch ?? "–"} · {s.overtimeSets.pct ?? "–"}%
                 </span>
               </span>

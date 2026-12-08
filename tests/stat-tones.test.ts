@@ -1,17 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { firstSetTone, fiveSetTone, h2hTone, ouTone, overtimeTone, splitTone, sweepTone } from "@/lib/tt/stat-tones";
 
+// Each case is a number from the reference screenshots and the colour it had there.
 describe("Matchups colours", () => {
   it("O/U: green at 60%+, red under 40%, grey between", () => {
-    expect([0, 33, 39, 40, 45, 49, 50, 58, 59, 60, 65].map(ouTone)).toEqual(["bad", "bad", "bad", "even", "even", "even", "even", "even", "even", "good", "good"]);
+    expect([0, 25, 33, 39, 40, 48, 50, 54, 57, 59, 60, 61].map(ouTone)).toEqual(["bad", "bad", "bad", "bad", "even", "even", "even", "even", "even", "even", "good", "good"]);
     expect(ouTone(null)).toBe("plain");
   });
-  it("the rest are plain unless they stand out", () => {
-    expect([0, 1, 4, 5, 230].map(h2hTone)).toEqual(["plain", "note", "note", "plain", "plain"]);
-    expect([100, 40, 33, 31, null].map(sweepTone)).toEqual(["good", "good", "plain", "plain", "plain"]);
-    expect([44, 33, 32, 0].map(splitTone)).toEqual(["note", "note", "plain", "plain"]);
-    expect([53, 50, 49, 0].map(firstSetTone)).toEqual(["note", "note", "plain", "plain"]);
-    expect([1, 0.9, 0.8, 0.7, 0.6, null].map(overtimeTone)).toEqual(["note", "note", "note", "plain", "plain", "plain"]);
-    expect([41, 40, 32, 29, 0].map(fiveSetTone)).toEqual(["note", "note", "plain", "plain", "plain"]);
+  it("H2H always tan; first set over 18.5 tan at 50%+", () => {
+    expect([1, 4, 9, 57, 173, 230].map(h2hTone)).toEqual(Array(6).fill("tan"));
+    expect([100, 69, 53, 50, 46, 41, 33, 25].map(firstSetTone)).toEqual(["tan", "tan", "tan", "tan", "plain", "plain", "plain", "plain"]);
+  });
+  it("split, sets past 11, 5 sets and sweeps", () => {
+    expect([58, 42, 36, 33, 0].map(splitTone)).toEqual(["note", "note", "note", "note", "plain"]);
+    expect([33, 24, 21, 20, 19, 18, 12, 0].map(overtimeTone)).toEqual(["note", "note", "note", "note", "plain", "plain", "plain", "plain"]);
+    expect([56, 50, 41, 39, 36, 35, 32, 31, 18].map(fiveSetTone)).toEqual(["good", "good", "note", "note", "note", "note", "plain", "plain", "plain"]);
+    expect([100, 60, 50, 45, 42, 38, 11, null].map(sweepTone)).toEqual(["good", "good", "note", "note", "plain", "plain", "plain", "plain"]);
   });
 });
