@@ -296,6 +296,27 @@ function DayTag({ time, timezone }: { time: string; timezone: string }) {
   return day === "Today" ? null : <span className="block text-[10px] font-normal text-amber-200/80">{day}</span>;
 }
 
+/** Started (in play, or past its start time): a red LIVE tag. Starting within the hour: "in 12m". */
+function useStarted(m: TtMatch): { started: boolean; minutes: number | null } {
+  const now = useNow();
+  if (m.status === 1) return { started: true, minutes: null };
+  if (!now) return { started: false, minutes: null };
+  const ms = Date.parse(m.time) - now;
+  return ms <= 0 ? { started: true, minutes: null } : { started: false, minutes: Math.ceil(ms / 60_000) };
+}
+
+function StartTag({ match: m }: { match: TtMatch }) {
+  const { started, minutes } = useStarted(m);
+  if (started)
+    return (
+      <span className="mt-0.5 flex w-fit items-center gap-1 rounded bg-under/20 px-1.5 py-px text-[10px] font-bold tracking-wide text-under" title="This game has started">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-under motion-reduce:animate-none" /> LIVE
+      </span>
+    );
+  if (minutes !== null && minutes <= 60) return <span className="block text-[10px] font-normal text-muted">in {minutes}m</span>;
+  return null;
+}
+
 /** A player's record today ("2-1 today"); nothing before his first game. */
 function FormTag({ form }: { form: PlayerForm }) {
   if (!form.played) return null;
@@ -369,6 +390,7 @@ const edgeTitle = (m: TtMatch) =>
 /** The compact card view: players, odds and start on top, then the numbers that matter most. */
 function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; timezone: string; active: boolean; onOpen: () => void }) {
   const s = m.summary;
+  const { started } = useStarted(m);
   const pill = (label: string, value: React.ReactNode) => (
     <span className="inline-flex items-baseline gap-1.5 rounded-md bg-panel-2 px-2 py-1 text-xs">
       <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">{label}</span>
@@ -380,7 +402,7 @@ function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; tim
       <button
         type="button"
         onClick={onOpen}
-        className={`card flex h-full w-full flex-col gap-2.5 p-3 text-left transition-[transform,border-color] duration-150 hover:border-muted/40 active:scale-[.985] motion-reduce:transition-none ${active ? "border-amber-400/70" : m.bot || m.sweep ? "border-amber-400/35 bg-amber-400/[.04]" : ""}`}
+        className={`card flex h-full w-full flex-col gap-2.5 p-3 text-left transition-[transform,border-color] duration-150 hover:border-muted/40 active:scale-[.985] motion-reduce:transition-none ${active ? "border-amber-400/70" : m.bot || m.sweep ? "border-amber-400/35 bg-amber-400/[.04]" : ""} ${started && !active ? "opacity-55 hover:opacity-100" : ""}`}
       >
         <span className="grid w-full grid-cols-[minmax(0,1fr)_auto] gap-2">
           <span className="min-w-0">
@@ -394,8 +416,8 @@ function MatchCard({ match: m, timezone, active, onOpen }: { match: TtMatch; tim
           <span className="flex flex-col items-end gap-1 text-xs text-muted">
             <span className="text-sm font-semibold tabular text-text">
               {formatTime(m.time, timezone)}
-              <DayTag time={m.time} timezone={timezone} />
-              {m.status === 1 && <span className="ml-1 chip bg-under/20 text-[10px] text-under">LIVE</span>}
+          <DayTag time={m.time} timezone={timezone} />
+              <StartTag match={m} />
             </span>
             <span className="chip bg-panel-2 text-[10px]">{m.league}</span>
           </span>
@@ -430,13 +452,14 @@ function OddsChip({ odds }: { odds: number | null }) {
 
 function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; timezone: string; active: boolean; onOpen: () => void }) {
   const s = m.summary;
+  const { started } = useStarted(m);
   const label = (t: string) => <span className="w-14 shrink-0 text-[10px] font-semibold uppercase tracking-wide text-muted">{t}</span>;
   return (
     <li>
       <button
         type="button"
         onClick={onOpen}
-        className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-2.5 text-left transition-colors hover:bg-panel-2/60 md:grid-cols-[minmax(0,14rem)_5rem_6rem_minmax(0,1fr)_minmax(0,1fr)_6rem] ${active ? "bg-panel-2/80" : ""} ${m.bot || m.sweep ? "border-l-2 border-amber-400 bg-amber-400/[.04]" : "border-l-2 border-transparent"}`}
+        className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-2.5 text-left transition-colors hover:bg-panel-2/60 md:grid-cols-[minmax(0,14rem)_5rem_6rem_minmax(0,1fr)_minmax(0,1fr)_6rem] ${active ? "bg-panel-2/80" : ""} ${m.bot || m.sweep ? "border-l-2 border-amber-400 bg-amber-400/[.04]" : "border-l-2 border-transparent"} ${started && !active ? "opacity-55 hover:opacity-100" : ""}`}
       >
         <span className="min-w-0">
           <span className="flex items-center gap-1.5 truncate text-sm font-semibold">
@@ -451,8 +474,8 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
         </span>
         <span className="text-right text-sm font-semibold tabular md:text-left">
           {formatTime(m.time, timezone)}
-              <DayTag time={m.time} timezone={timezone} />
-          {m.status === 1 && <span className="ml-1 chip bg-under/20 text-[10px] text-under">LIVE</span>}
+          <DayTag time={m.time} timezone={timezone} />
+          <StartTag match={m} />
         </span>
         <span className="hidden text-xs md:block">
           {s.lastPoints !== null ? (
