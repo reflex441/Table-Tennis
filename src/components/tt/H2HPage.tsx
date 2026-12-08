@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { DateTime } from "luxon";
 import { edgeTone } from "@/lib/tt/h2h";
-import { TONE_CLASS, firstSetTone, h2hTone, ouTone, overtimeTone, splitTone, sweepTone, type Tone } from "@/lib/tt/stat-tones";
+import { TONE_CLASS, firstSetTone, fiveSetTone, h2hTone, ouTone, overtimeTone, splitTone, sweepTone, type Tone } from "@/lib/tt/stat-tones";
 import { BellPlus, Check, LayoutGrid, Loader2, Rows3, Search, Swords, TriangleAlert } from "lucide-react";
 import type { TtMatch, TtMatchDetail } from "@/lib/tt/queries";
 import type { SyncStatus } from "@/lib/tt/sync";
@@ -525,7 +525,7 @@ function MatchRow({ match: m, timezone, active, onOpen }: { match: TtMatch; time
               </span>
               <span className="flex items-center">
                 {label("5-set")}
-                <Pct r={s.fiveSets} />
+                <Pct r={s.fiveSets} tone={fiveSetTone(s.fiveSets.pct)} />
               </span>
             </span>
           </>
