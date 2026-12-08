@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { firstSetTone, fiveSetTone, h2hTone, ouTone, overtimeTone, splitTone, sweepTone } from "@/lib/tt/stat-tones";
 
 describe("Matchups colours", () => {
-  it("O/U: green at 60%+, red at 45% or less, grey between", () => {
-    expect([0, 33, 45, 46, 49, 50, 58, 59, 60, 65].map(ouTone)).toEqual(["bad", "bad", "bad", "even", "even", "even", "even", "even", "good", "good"]);
+  it("O/U: green at 60%+, red under 40%, grey between", () => {
+    expect([0, 33, 39, 40, 45, 49, 50, 58, 59, 60, 65].map(ouTone)).toEqual(["bad", "bad", "bad", "even", "even", "even", "even", "even", "even", "good", "good"]);
     expect(ouTone(null)).toBe("plain");
   });
   it("the rest are plain unless they stand out", () => {
