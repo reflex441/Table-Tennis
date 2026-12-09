@@ -560,7 +560,7 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect((await prisma.rateLimit.findMany()).some((r) => r.key.includes("@"))).toBe(false);
   });
 
-  it("table tennis: BetsAPI matches are synced (pages, missing set scores, odds, history) and give the H2H", async () => {
+  it("table tennis: BetsAPI matches are synced (pages, missing set scores, history; no odds) and give the H2H", async () => {
     const now = new Date("2026-12-01T10:00:00Z");
     const t = (minutes: number) => String(Math.floor(now.getTime() / 1000) + minutes * 60);
     const ev = (id: number, minutes: number, status: number, league: { id: string; name: string }, home: number, away: number, sets?: [string, string][]) => ({
@@ -621,8 +621,9 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     // The match listed without set scores got them from the event view.
     expect(calls).toContain("view:502");
     expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 502 } })).toMatchObject({ homeSets: 3, awaySets: 1, homePoints: [11, 7, 11, 11], awayPoints: [5, 11, 8, 9] });
-    // Odds of the next hours' matches.
-    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 900 } })).toMatchObject({ homeOdds: 2.3, totalLine: 74.5 });
+    // Odds aren't read (they cost server time and aren't needed).
+    expect(calls.some((c) => c.startsWith("odds:"))).toBe(false);
+    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 900 } })).toMatchObject({ homeOdds: null, totalLine: null });
     // The history goes back day by day, a little each run.
     expect(status.historyProgress).toBeGreaterThan(0);
     expect(status.matches).toBe(64);
@@ -683,7 +684,6 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
         { key: "leaguesAt", value: now.toISOString() },
         { key: "upcomingAt", value: now.toISOString() },
         { key: "resultsAt", value: now.toISOString() },
-        { key: "oddsAt", value: now.toISOString() },
         { key: "backfill", value: JSON.stringify({ day: "20261128", leagueIndex: 1, page: 1, done: false }) },
       ],
     });
@@ -746,7 +746,6 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
         { key: "leaguesAt", value: now.toISOString() },
         { key: "upcomingAt", value: now.toISOString() },
         { key: "resultsAt", value: now.toISOString() },
-        { key: "oddsAt", value: now.toISOString() },
         { key: "backfill", value: JSON.stringify({ day: "20261127", next: {}, totals: {}, done: false }) },
       ],
     });
@@ -808,7 +807,7 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     const invalid = () => new BetsApiError("BetsAPI error: PARAM_INVALID (event_id)", undefined, "PARAM_INVALID");
     let used = 0;
     const views: string[][] = [];
-    const oddsAsked: number[] = [];
+    let oddsAsked = 0;
     const api: BetsApi = {
       async events(kind, { day }) {
         used++;
@@ -821,10 +820,9 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
         if (ids.includes(9102)) throw invalid();
         return ended.filter((e) => ids.includes(Number(e.id))).map((e) => ({ ...e, scores: points }));
       },
-      async odds(id) {
+      async odds() {
         used++;
-        oddsAsked.push(id);
-        if (id === 9000) throw invalid();
+        oddsAsked++;
         return { homeOdds: 1.8, awayOdds: 2, totalLine: 74.5, overOdds: 1.85, underOdds: 1.85 };
       },
       remaining: () => 3000,
@@ -836,10 +834,8 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect(views).toEqual([["9100", "9102", "9104"], ["9100"], ["9102"], ["9104"]]);
     const stored = await prisma.ttEvent.findMany({ where: { id: { in: [9100, 9102, 9104] } }, orderBy: { id: "asc" } });
     expect(stored.map((e) => [e.id, e.homePoints.length])).toEqual([[9100, 4], [9102, 0], [9104, 4]]);
-    // Odds: the other match gets them; the rejected one is marked checked, so it isn't asked again next minute.
-    expect(oddsAsked).toEqual([9000, 9010]);
-    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 9010 } })).toMatchObject({ homeOdds: 1.8, totalLine: 74.5 });
-    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 9000 } })).toMatchObject({ homeOdds: null, oddsAt: now });
+    // Odds aren't read (they cost server time and aren't needed).
+    expect(oddsAsked).toBe(0);
     expect((await prisma.ttSync.findUniqueOrThrow({ where: { key: "error" } })).value).toBe("");
   });
 

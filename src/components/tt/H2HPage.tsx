@@ -51,7 +51,7 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
     }
   }, []);
 
-  // New matches and odds arrive every few minutes: reload while the page is on screen.
+  // New matches arrive every few minutes: reload while the page is on screen.
   useEffect(() => {
     const every = Math.max(60, poll.dashboard || 180) * 1000;
     const timer = setInterval(() => document.visibilityState === "visible" && void reload(), every);

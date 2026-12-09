@@ -7,23 +7,21 @@ import { MAX_PAGE, PER_PAGE, createBetsApi, followedLeague, needsSetScores, pars
  * Keeps a copy of TT Cup, TT Elite and Czech Liga Pro matches from BetsAPI, so
  * opening a match's H2H costs no API requests. Runs from the alarm checker
  * (every minute) within a request and time budget:
- *  - upcoming matches every 5 minutes, new results every 10,
- *  - pre-match odds of the next few hours' matches every 10 minutes,
+ *  - upcoming matches every 5 minutes, new results every 30 (odds aren't read: they cost
+ *    server time on free hosting and aren't needed),
  *  - the history, day by day backwards (several pages at once), until two years are stored,
  *  - hourly: matches older than two years are deleted.
- * About 360 requests an hour once the history is in (BetsAPI allows 3600).
+ * Roughly 100 requests an hour once the history is in (BetsAPI allows 3600).
  */
 
 export const HISTORY_DAYS = 730;
 const UPCOMING_EVERY_MS = 5 * 60_000;
-const RESULTS_EVERY_MS = 10 * 60_000;
-const ODDS_EVERY_MS = 10 * 60_000;
+/** Today's and yesterday's results are read and saved again in full, so not too often (server time). */
+const RESULTS_EVERY_MS = 30 * 60_000;
 /** Looked up again every hour, so a new league id (BetsAPI sometimes adds one) is followed the same hour. */
 const LEAGUES_EVERY_MS = 3_600_000;
 const PRUNE_EVERY_MS = 3_600_000;
-/** Odds are read for matches starting within this long. */
-const ODDS_AHEAD_MS = 4 * 3_600_000;
-/** Below this many requests left this hour, the history waits (the live parts need about 360 an hour). */
+/** Below this many requests left this hour, the history waits (the live parts need about 100 an hour). */
 const KEEP_FOR_LIVE = 400;
 /** History pages read at the same time. */
 const PARALLEL = 8;
@@ -190,10 +188,6 @@ export async function syncTableTennis(
         for (const day of [today, dayBefore(today)]) for (const l of leagues) await readAll("ended", { leagueId: l.id, day });
         await setState(prisma, "resultsAt", now.toISOString());
       }
-      if (room() && (await due(prisma, "oddsAt", ODDS_EVERY_MS, now))) {
-        await refreshOdds(prisma, api, now, room);
-        await setState(prisma, "oddsAt", now.toISOString());
-      }
       report.backfillDay = await backfill(prisma, api, leagues, now, store, () => ((api.remaining() ?? Infinity) >= KEEP_FOR_LIVE ? requestsLeft() : 0));
       if (await due(prisma, "pruneAt", PRUNE_EVERY_MS, now)) {
         await prune(prisma, now);
@@ -278,31 +272,6 @@ function parseLeagues(json: string | null): LeagueRef[] {
     return Array.isArray(list) ? list.filter((l) => Number(l?.id) > 0 && (COMPETITIONS as readonly string[]).includes(l.league)) : [];
   } catch {
     return [];
-  }
-}
-
-/** Pre-match odds for the matches starting in the next few hours (not checked in the last 10 minutes). */
-async function refreshOdds(prisma: PrismaClient, api: BetsApi, now: Date, room: () => boolean) {
-  const soon = await prisma.ttEvent.findMany({
-    where: {
-      status: 0,
-      time: { gt: now, lte: new Date(now.getTime() + ODDS_AHEAD_MS) },
-      OR: [{ oddsAt: null }, { oddsAt: { lt: new Date(now.getTime() - ODDS_EVERY_MS + 30_000) } }],
-    },
-    orderBy: { time: "asc" },
-    select: { id: true },
-    take: 40,
-  });
-  for (const { id } of soon) {
-    if (!room()) break;
-    try {
-      const o = await api.odds(id);
-      await prisma.ttEvent.update({ where: { id }, data: { ...o, oddsAt: now } });
-    } catch (err) {
-      if (!unknownEvent(err)) throw err;
-      // BetsAPI doesn't take this match's id any more: checked, so it isn't asked again every minute.
-      await prisma.ttEvent.update({ where: { id }, data: { oddsAt: now } });
-    }
   }
 }
 
