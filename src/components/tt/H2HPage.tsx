@@ -51,9 +51,9 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
     }
   }, []);
 
-  // New matches arrive every few minutes: reload while the page is on screen.
+  // New matches arrive every 5 minutes (and the server keeps the list for 5): reload that often while the page is on screen.
   useEffect(() => {
-    const every = Math.max(60, poll.dashboard || 180) * 1000;
+    const every = Math.max(300, poll.dashboard) * 1000;
     const timer = setInterval(() => document.visibilityState === "visible" && void reload(), every);
     const onVisible = () => document.visibilityState === "visible" && void reload();
     document.addEventListener("visibilitychange", onVisible);

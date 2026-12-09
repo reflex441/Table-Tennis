@@ -1,8 +1,9 @@
 import { connection } from "next/server";
 import { requirePageUser } from "@/lib/auth/current";
 import { db } from "@/lib/db";
-import { listUpcoming, type TtMatch } from "@/lib/tt/queries";
-import { syncStatus, type SyncStatus } from "@/lib/tt/sync";
+import type { TtMatch } from "@/lib/tt/queries";
+import type { SyncStatus } from "@/lib/tt/sync";
+import { cachedUpcoming } from "@/lib/tt/upcoming-cache";
 import { H2HPage } from "@/components/tt/H2HPage";
 
 export const metadata = { title: "Matchups - TT Alarms" };
@@ -13,7 +14,7 @@ export default async function Page() {
   let matches: TtMatch[] = [];
   let status: SyncStatus | null = null;
   try {
-    [matches, status] = await Promise.all([listUpcoming(db()), syncStatus(db())]);
+    ({ matches, status } = await cachedUpcoming(db()));
   } catch (err) {
     console.error("Failed to load table tennis matches", err);
   }

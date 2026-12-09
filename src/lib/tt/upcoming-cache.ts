@@ -1,0 +1,58 @@
+import type { PrismaClient } from "@/generated/prisma/client";
+import { listUpcoming, type TtMatch } from "./queries";
+import { syncStatus, type SyncStatus } from "./sync";
+
+/**
+ * The Matchups list (upcoming matches with two years of H2H each) is the
+ * app's most expensive request in server CPU, and its data only changes
+ * when the BetsAPI sync stores new matches (every 5 minutes). So it's worked
+ * out at most once every 5 minutes per server instance and shared by every
+ * account (it's the same for everyone). Calls that arrive while it's being
+ * worked out wait for that one; a failure isn't kept.
+ */
+export const UPCOMING_CACHE_MS = 5 * 60_000;
+
+export interface UpcomingList {
+  matches: TtMatch[];
+  status: SyncStatus;
+}
+
+interface Entry<T> {
+  at: number;
+  value: Promise<T>;
+}
+
+export interface Slot<T> {
+  entry?: Entry<T>;
+}
+
+const g = globalThis as unknown as { __ttUpcomingCache?: Slot<UpcomingList> };
+
+/** `load` once per `ttlMs`; exported for tests. */
+export function cached<T>(slot: Slot<T>, load: () => Promise<T>, now = Date.now(), ttlMs = UPCOMING_CACHE_MS): Promise<T> {
+  const hit = slot.entry;
+  if (hit && now - hit.at < ttlMs) return hit.value;
+  const value = load();
+  const entry = { at: now, value };
+  slot.entry = entry;
+  value.catch(() => {
+    if (slot.entry === entry) slot.entry = undefined;
+  });
+  return value;
+}
+
+/** Games that started more than this long ago are left out, as listUpcoming does. */
+const STARTED_SHOWN_MS = 10 * 60_000;
+
+export async function cachedUpcoming(prisma: PrismaClient, now = Date.now()): Promise<UpcomingList> {
+  const list = await cached(
+    (g.__ttUpcomingCache ??= {}),
+    async () => {
+      const [matches, status] = await Promise.all([listUpcoming(prisma, new Date(now)), syncStatus(prisma, new Date(now))]);
+      return { matches, status };
+    },
+    now,
+  );
+  // The list can be up to 5 minutes old: drop the games that have started since then (cheap).
+  return { ...list, matches: list.matches.filter((m) => Date.parse(m.time) >= now - STARTED_SHOWN_MS) };
+}
