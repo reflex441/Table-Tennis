@@ -24,7 +24,7 @@ import { allBotPlayAlarms } from "@/lib/tt/bot-alarm";
  * H2H: today's TT Cup / TT Elite / Czech Liga Pro matches from BetsAPI, each
  * with its head-to-head numbers. Click one for the full sheet.
  */
-export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initialStatus: SyncStatus | null }) {
+export function H2HPage({ initial, initialStatus, off = false }: { initial: TtMatch[]; initialStatus: SyncStatus | null; off?: boolean }) {
   const { settings } = useSettings();
   const { poll } = useNotifications();
   const [matches, setMatches] = useState(initial);
@@ -53,6 +53,7 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
 
   // New matches arrive every 5 minutes (and the server keeps the list for 5): reload that often while the page is on screen.
   useEffect(() => {
+    if (off) return;
     const every = Math.max(300, poll.dashboard) * 1000;
     const timer = setInterval(() => document.visibilityState === "visible" && void reload(), every);
     const onVisible = () => document.visibilityState === "visible" && void reload();
@@ -61,12 +62,29 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [reload, poll.dashboard]);
+  }, [reload, poll.dashboard, off]);
 
   const inLeague = useMemo(() => (league === "ALL" ? matches : matches.filter((m) => m.league === league)), [matches, league]);
   const shown = useMemo(() => inLeague.filter((m) => m.summary.matches >= Number(min) && (games === "all" || m.bot || m.sweep)), [inLeague, min, games]);
   const botCount = useMemo(() => inLeague.filter((m) => m.bot || m.sweep).length, [inLeague]);
   const index = open === null ? -1 : shown.findIndex((m) => m.id === open);
+
+  if (off) {
+    return (
+      <div className="flex flex-col gap-4">
+        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+          <Swords className="h-5 w-5 text-accent" /> Matchups
+        </h1>
+        <p className="flex items-start gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Matchups is turned off for now, so it reads nothing from the database (it used up most of the free database traffic). Set{" "}
+            <span className="font-mono">MATCHUPS=on</span> on the server to turn it back on.
+          </span>
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

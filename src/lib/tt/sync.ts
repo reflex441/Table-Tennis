@@ -1,6 +1,7 @@
 import { DateTime } from "luxon";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { COMPETITIONS, type Competition } from "@/lib/leagues";
+import { matchupsEnabled } from "./switch";
 import { MAX_PAGE, PER_PAGE, createBetsApi, followedLeague, needsSetScores, parseEvent, unknownEvent, type BetsApi, type ParsedEvent } from "./betsapi";
 
 /**
@@ -416,7 +417,7 @@ const state = globalThis as unknown as { __ttLastTtSync?: number };
 
 /** At most once a minute per server instance (called from the alarm checker). */
 export async function syncTableTennisIfDue(prisma: PrismaClient, now = new Date()): Promise<void> {
-  if (!process.env.BETSAPI_TOKEN?.trim()) return;
+  if (!matchupsEnabled() || !process.env.BETSAPI_TOKEN?.trim()) return;
   if (now.getTime() - (state.__ttLastTtSync ?? 0) < 55_000) return;
   state.__ttLastTtSync = now.getTime();
   try {
