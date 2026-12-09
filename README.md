@@ -195,6 +195,10 @@ Running more than one mode at the same time is safe because claims are atomic.
 
 ## Deployment
 
+### Free hosting on Oracle Cloud (recommended)
+
+A free Oracle Cloud server in Sydney runs the app 24/7 with no CPU limit (alarms ~1 s precision, no cron service needed), with Caddy for HTTPS and the database on Supabase: step by step in [docs/deploy-oracle.md](docs/deploy-oracle.md) (`deploy/oracle/`).
+
 ### Free hosting: Vercel + Supabase + cron-job.org
 
 All three have free plans. Together they run the app 24/7 with your PC off.

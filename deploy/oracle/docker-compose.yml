@@ -1,0 +1,44 @@
+# Oracle Cloud Always Free (or any Linux server): the app plus Caddy for HTTPS.
+# The database stays on Supabase. See docs/deploy-oracle.md.
+#
+# From the repository folder:
+#   docker compose -f deploy/oracle/docker-compose.yml --env-file .env up -d --build
+# or simply: sh deploy/oracle/update.sh
+name: tt-alarms
+
+services:
+  web:
+    build: ../..
+    restart: unless-stopped
+    env_file: ../../.env
+    environment:
+      # One long-running server: the alarm loop and the BetsAPI sync run inside it.
+      SCHEDULER_MODE: inprocess
+    expose:
+      - "3000"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env, e.g. DOMAIN=yourname.duckdns.org}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  # Caddy keeps its HTTPS certificates here, so restarts don't request new ones.
+  caddy_data:
+  caddy_config:

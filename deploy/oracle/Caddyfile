@@ -1,0 +1,5 @@
+# Caddy gets and renews a free HTTPS certificate (Let's Encrypt) for DOMAIN by itself.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3000
+}
