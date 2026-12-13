@@ -8,6 +8,7 @@
     "vercel-build": "prisma migrate deploy && next build",
     "start": "next start",
     "worker": "tsx --tsconfig tsconfig.json src/worker/index.ts",
+    "export-bets": "tsx --tsconfig tsconfig.json src/scripts/export-bets.ts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
