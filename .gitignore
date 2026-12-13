@@ -46,3 +46,6 @@ next-env.d.ts
 # desktop app (Electron)
 /desktop/node_modules
 /desktop/dist
+
+# account exports (npm run export-bets)
+/exports/
