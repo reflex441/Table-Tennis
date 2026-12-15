@@ -258,6 +258,14 @@ npm run db:copy -- --from "postgresql://postgres.PROJECT:PASSWORD@aws-0-REGION.p
 ```
 If the app already ran here (it syncs BetsAPI matches straight away), the target has data: add `--replace`.
 
+On Windows (PowerShell), the addresses are safest in environment variables, in single quotes: then nothing in the password is changed on the way (`$`, `%`, `^`, `&`...).
+```powershell
+$env:FROM_DATABASE_URL = 'postgresql://postgres.PROJECT:PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres'
+$env:TO_DATABASE_URL = 'postgresql://tt:tt@localhost:5433/table_tennis'
+npm run db:copy
+```
+Add `$env:COPY_REPLACE = '1'` to replace what the target has. A password with `@ # / ? :` in it must be URL-encoded in the address (e.g. `@` as `%40`); Supabase's Connect page already gives it that way.
+
 **Back online later** (your computer → Supabase):
 1. Stop the app on your computer (`docker compose stop web worker`, or stop `npm start`).
 2. Copy over what Supabase has:
