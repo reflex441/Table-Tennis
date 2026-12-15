@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { DEFAULT_LINE, UPCOMING_HOURS, UPCOMING_LIMIT, edge, summarize, type EdgeResult, type H2HMatch, type H2HSummary } from "./h2h";
 import { nameKey, samePlayer } from "./names";
+import { historyMeetings, meetings, type EventRow, type PairHistory } from "./pair-history";
 import { BOT_RULE, botPlay, clearFavourite, sweepPlay, todayH2H, withToday, type BotPlay, type MatchForm, type PlayerForm, type SweepPlay } from "./bot";
 
 /** The match list (H2H page) and one match's sheet, from the stored BetsAPI matches. */
@@ -44,19 +45,6 @@ export interface TtMatchDetail {
   h2h: H2HMatch[];
 }
 
-type EventRow = {
-  id: number;
-  time: Date;
-  league: string;
-  status: number;
-  homeId: number;
-  awayId: number;
-  homeSets: number | null;
-  awaySets: number | null;
-  homePoints: number[];
-  awayPoints: number[];
-};
-
 /** A past meeting turned round so `aId` is player A. */
 function orient(e: EventRow, aId: number): H2HMatch {
   const aHome = e.homeId === aId;
@@ -69,23 +57,6 @@ function orient(e: EventRow, aId: number): H2HMatch {
     aPoints: aHome ? e.homePoints : e.awayPoints,
     bPoints: aHome ? e.awayPoints : e.homePoints,
   };
-}
-
-/** Finished meetings (with a result) of each pair, newest first, keyed "lo:hi". */
-async function meetings(prisma: PrismaClient, pairs: [number, number][], before: Date): Promise<Map<string, EventRow[]>> {
-  const out = new Map<string, EventRow[]>();
-  if (!pairs.length) return out;
-  const rows = await prisma.$queryRaw<(EventRow & { pairLo: number; pairHi: number })[]>`
-    SELECT "id", "time", "league", "status", "homeId", "awayId", "homeSets", "awaySets", "homePoints", "awayPoints", "pairLo", "pairHi"
-      FROM "TtEvent"
-     WHERE "status" = 3 AND "homeSets" IS NOT NULL AND "time" < ${before}
-       AND ("pairLo", "pairHi") IN (${Prisma.join(pairs.map(([lo, hi]) => Prisma.sql`(${lo}, ${hi})`))})
-     ORDER BY "time" DESC`;
-  for (const r of rows) {
-    const key = `${r.pairLo}:${r.pairHi}`;
-    out.set(key, [...(out.get(key) ?? []), r]);
-  }
-  return out;
 }
 
 const pairOf = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)];
@@ -145,10 +116,11 @@ async function dayForm(prisma: PrismaClient, rows: UpcomingRow[]): Promise<Map<n
   return out;
 }
 
-async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): Promise<{ match: TtMatch; h2h: H2HMatch[] }[]> {
+async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date, history?: PairHistory): Promise<{ match: TtMatch; h2h: H2HMatch[] }[]> {
   const ids = [...new Set(rows.flatMap((r) => [r.homeId, r.awayId]))];
   const players = new Map((await prisma.ttPlayer.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
-  const past = await meetings(prisma, rows.map((r) => pairOf(r.homeId, r.awayId)), now);
+  const pairs = rows.map((r) => pairOf(r.homeId, r.awayId));
+  const past = history ? await historyMeetings(prisma, history, pairs, now) : await meetings(prisma, pairs, now);
   const forms = await dayForm(prisma, rows);
   return rows.map((r) => {
     const h2h = (past.get(pairOf(r.homeId, r.awayId).join(":")) ?? []).map((e) => orient(e, r.homeId));
@@ -181,15 +153,19 @@ async function toMatches(prisma: PrismaClient, rows: UpcomingRow[], now: Date): 
   });
 }
 
-/** Matches starting from 10 minutes ago to `hours` ahead, soonest first. */
-export async function listUpcoming(prisma: PrismaClient, now = new Date(), hours = UPCOMING_HOURS): Promise<TtMatch[]> {
+/**
+ * Matches starting from 10 minutes ago to `hours` ahead, soonest first. With
+ * `history`, the H2H comes from that in-memory copy plus what changed since
+ * (see pair-history.ts) instead of reading every meeting again.
+ */
+export async function listUpcoming(prisma: PrismaClient, now = new Date(), hours = UPCOMING_HOURS, history?: PairHistory): Promise<TtMatch[]> {
   const rows = await prisma.ttEvent.findMany({
     where: { status: { in: [0, 1] }, time: { gte: new Date(now.getTime() - 10 * 60_000), lte: new Date(now.getTime() + hours * 3_600_000) } },
     orderBy: [{ time: "asc" }, { id: "asc" }],
     select: eventSelect,
     take: UPCOMING_LIMIT,
   });
-  return (await toMatches(prisma, rows, now)).map((m) => m.match);
+  return (await toMatches(prisma, rows, now, history)).map((m) => m.match);
 }
 
 /**

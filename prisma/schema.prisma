@@ -587,6 +587,8 @@ model TtEvent {
   @@index([pairLo, pairHi, time])
   @@index([status, time])
   @@index([time])
+  /// Matchups reads the meetings saved since its last read (pair-history.ts).
+  @@index([updatedAt])
 }
 
 /// Progress of the BetsAPI sync (which leagues, how far back the history goes, when each part last ran).

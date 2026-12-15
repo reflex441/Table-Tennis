@@ -30,6 +30,7 @@ import { createResetKey, resetPasswordWithKey } from "@/lib/auth/password-reset"
 import { rateLimited } from "@/lib/auth/rate-limit";
 import { storeEvents, syncStatus, syncTableTennis } from "@/lib/tt/sync";
 import { getMatchDetail, listUpcoming } from "@/lib/tt/queries";
+import { historyMeetings, meetings, newPairHistory, type Pair } from "@/lib/tt/pair-history";
 import { BetsApiError, type BetsApi, type ParsedOdds } from "@/lib/tt/betsapi";
 import { copyBets, getTailProfile, getTailedAccount } from "@/lib/tailing";
 import { setAvatar, toPublicUser } from "@/lib/auth/accounts";
@@ -2035,5 +2036,68 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect(toPublicUser(user).avatarUrl).toBe(`/api/users/${userId}/avatar?v=${Date.parse("2030-01-01T00:00:00Z")}`);
     expect(Buffer.from((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).avatar!)).toEqual(png);
     expect(toPublicUser(await setAvatar(prisma, userId, null)).avatarUrl).toBeNull();
+  });
+  it("Matchups keeps the H2H in memory and reads only what changed, with the same result as a full read", async () => {
+    const t0 = Date.parse("2026-12-15T10:00:00Z");
+    const at = (min: number) => new Date(t0 + min * 60_000);
+    const player = (id: number) => ({ id, name: `P${id}` });
+    const ev = (id: number, home: number, away: number, min: number, sets: [number, number] | null, status = 3) => ({
+      id,
+      leagueId: 29128,
+      league: "TT CUP" as const,
+      time: at(min),
+      status,
+      home: player(home),
+      away: player(away),
+      homeSets: sets?.[0] ?? null,
+      awaySets: sets?.[1] ?? null,
+      homePoints: sets ? [11, 11, 11].slice(0, sets[0] + sets[1]) : [],
+      awayPoints: sets ? [5, 6, 7].slice(0, sets[0] + sets[1]) : [],
+    });
+    await storeEvents(
+      prisma,
+      [
+        ev(1, 1, 2, -300, [3, 0]),
+        ev(2, 2, 1, -200, [1, 3]),
+        ev(3, 1, 2, -100, [3, 2]),
+        ev(4, 3, 4, -250, [3, 1]),
+        ev(5, 4, 3, -150, [0, 3]),
+        ev(6, 5, 6, -120, [3, 0]),
+        ev(8, 1, 2, 30, null, 0),
+        ev(9, 3, 4, 40, null, 0),
+      ],
+      at(-60),
+    );
+    const ids = (m: Map<string, { id: number }[]>) => Object.fromEntries([...m].map(([k, v]) => [k, v.map((e) => e.id)]));
+    const listed: Pair[] = [
+      [1, 2],
+      [3, 4],
+    ];
+    const history = newPairHistory();
+    const first = await historyMeetings(prisma, history, listed, at(0), t0);
+    expect(ids(first)).toEqual({ "1:2": [3, 2, 1], "3:4": [5, 4] });
+    expect(ids(first)).toEqual(ids(await meetings(prisma, listed, at(0))));
+
+    // Ten minutes on: a new result, a cancelled one, a corrected score; and a result the sync stamped
+    // before the last read but saved after it (a sync run takes a while).
+    await storeEvents(prisma, [ev(10, 2, 1, 5, [3, 1]), ev(2, 2, 1, -200, null, 5), ev(4, 3, 4, -250, [1, 3])], at(10));
+    await storeEvents(prisma, [ev(11, 3, 4, -2, [3, 0])], at(-1));
+    // A row changed without being saved again isn't read again: only what changed is.
+    await prisma.$executeRaw`DELETE FROM "TtEvent" WHERE "id" = 5`;
+    const listed2: Pair[] = [...listed, [5, 6]];
+    const second = await historyMeetings(prisma, history, listed2, at(20), t0 + 20 * 60_000);
+    expect(ids(second)).toEqual({ "1:2": [10, 3, 1], "3:4": [11, 5, 4], "5:6": [6] });
+    expect(second.get("3:4")!.find((e) => e.id === 4)).toMatchObject({ homeSets: 1, awaySets: 3 });
+    await storeEvents(prisma, [ev(5, 4, 3, -150, [0, 3])], at(-60));
+    expect(ids(second)).toEqual(ids(await meetings(prisma, listed2, at(20))));
+
+    // A pair that's no longer listed is dropped.
+    await historyMeetings(prisma, history, [[5, 6]], at(25), t0 + 25 * 60_000);
+    expect([...history.pairs.keys()]).toEqual(["5:6"]);
+
+    // The Matchups list is the same either way.
+    const fresh = newPairHistory();
+    expect(await listUpcoming(prisma, at(20), undefined, fresh)).toEqual(await listUpcoming(prisma, at(20)));
+    expect(await listUpcoming(prisma, at(21), undefined, fresh)).toEqual(await listUpcoming(prisma, at(21)));
   });
 });

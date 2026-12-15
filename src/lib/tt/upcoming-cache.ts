@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { newPairHistory, type PairHistory } from "./pair-history";
 import { listUpcoming, type TtMatch } from "./queries";
 import { syncStatus, type SyncStatus } from "./sync";
 
@@ -8,7 +9,9 @@ import { syncStatus, type SyncStatus } from "./sync";
  * when the BetsAPI sync stores new matches (every 5 minutes). So it's worked
  * out at most once every 5 minutes per server instance and shared by every
  * account (it's the same for everyone). Calls that arrive while it's being
- * worked out wait for that one; a failure isn't kept.
+ * worked out wait for that one; a failure isn't kept. The players' meetings
+ * stay in memory between those, so each time only what changed is read from
+ * the database (see pair-history.ts: the full read used up Supabase's egress).
  */
 export const UPCOMING_CACHE_MS = 5 * 60_000;
 
@@ -26,7 +29,7 @@ export interface Slot<T> {
   entry?: Entry<T>;
 }
 
-const g = globalThis as unknown as { __ttUpcomingCache?: Slot<UpcomingList> };
+const g = globalThis as unknown as { __ttUpcomingCache?: Slot<UpcomingList>; __ttPairHistory?: PairHistory };
 
 /** `load` once per `ttlMs`; exported for tests. */
 export function cached<T>(slot: Slot<T>, load: () => Promise<T>, now = Date.now(), ttlMs = UPCOMING_CACHE_MS): Promise<T> {
@@ -48,7 +51,7 @@ export async function cachedUpcoming(prisma: PrismaClient, now = Date.now()): Pr
   const list = await cached(
     (g.__ttUpcomingCache ??= {}),
     async () => {
-      const [matches, status] = await Promise.all([listUpcoming(prisma, new Date(now)), syncStatus(prisma, new Date(now))]);
+      const [matches, status] = await Promise.all([listUpcoming(prisma, new Date(now), undefined, (g.__ttPairHistory ??= newPairHistory())), syncStatus(prisma, new Date(now))]);
       return { matches, status };
     },
     now,
