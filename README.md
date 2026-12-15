@@ -44,7 +44,7 @@ The **NBA** page tracks tipsters' NBA picks - no alarms, just profit:
 
 ## H2H (table tennis stats from BetsAPI)
 
-The **Matchups** page (`/h2h`) lists the upcoming TT Cup, TT Elite and Czech Liga Pro matches (the next 24 hours, with "Tomorrow" under the time when it is; up to 1,000; games that have started stay for 10 minutes, faded with a red **LIVE** tag, and games starting within the hour say "in 12m", so you can see where the upcoming ones begin) with each pair of players' head-to-head: number of meetings, the last meeting's points and date, sweep %, first set over 18.5 %, sets past 11 (per match · % of sets), the O/U record and % at **74.5**, the average total points (**Avg**), split % (1-1 after two sets), 5-set % and an **EDGE** bar: how strongly the H2H leans one way at 74.5, 0-100 (needs 5+ meetings with scores; no odds needed). The side is the one more meetings went (a tie is Under). Each signal's rate toward that side scores (rate − 50%) × 2, 0 when it points the other way, and EDGE is their weighted average × 100: the overall O/U rate (×2.5), the sample size (meetings ÷ 80, at most 1; ×1.5), the last 20 (×1.5), 10 (×1) and 5 (×0.75) meetings, fewer sweeps (×0.5), splits (×0.5), first set over 18.5 (×0.5) and 5-setters in the last 20 (×0.25), each pointing Over when high (sweeps: Under), and each of those four only with 5+ meetings of data. The bar is green at 70+, gold at 50-69 and grey below; hover it for the signals, and the sheet shows them under **EDGE** (at the line on screen, for the period picked). More than half the weight is the O/U rate and sample size, so a pair with few meetings can't score high. Added alarms keep the EDGE when it's on the side of their pick. BetsAPI's own total points line isn't shown: it's usually another bookmaker's and doesn't match Ladbrokes or Sportsbet. Colours (matching the reference screenshots): the O/U record is green at 60%+, red under 40% and grey between; the H2H count is always tan and first sets over 18.5 tan at 50%+; splits are yellow at 33%+ and sets past 11 when 20%+ of sets are; 5-setters yellow at 35%+ and green at 50%+; sweeps yellow at 45%+ and green at 60%+; everything else is plain (the thresholds are in `src/lib/tt/stat-tones.ts`). Odds are shown American style (+130 / -189). **Any H2H / 10+ games / 20+ games** at the top shows only the matches whose players have met at least that often, and **Table / Cards** next to it switches to compact cards (players and odds, start, league, H2H / O/U / sweep / last points and the EDGE bar); the choice is remembered on that device. Click a match for its sheet: it slides in from the right (from the bottom on a phone, where you can drag it down to close), the arrows or ← / → slide to the previous / next match, and Esc closes it. To save server time, the list is worked out at most once every 5 minutes per server and shared by every account (new matches arrive every 5 minutes anyway), and an open Matchups page reloads it every 5 minutes.
+The **Matchups** page (`/h2h`) lists the upcoming TT Cup, TT Elite and Czech Liga Pro matches (the next 24 hours, with "Tomorrow" under the time when it is; up to 1,000; games that have started stay for 10 minutes, faded with a red **LIVE** tag, and games starting within the hour say "in 12m", so you can see where the upcoming ones begin) with each pair of players' head-to-head: number of meetings, the last meeting's points and date, sweep %, first set over 18.5 %, sets past 11 (per match · % of sets), the O/U record and % at **74.5**, the average total points (**Avg**), split % (1-1 after two sets), 5-set % and an **EDGE** bar: how strongly the H2H leans one way at 74.5, 0-100 (needs 5+ meetings with scores; no odds needed). The side is the one more meetings went (a tie is Under). Each signal's rate toward that side scores (rate − 50%) × 2, 0 when it points the other way, and EDGE is their weighted average × 100: the overall O/U rate (×2.5), the sample size (meetings ÷ 80, at most 1; ×1.5), the last 20 (×1.5), 10 (×1) and 5 (×0.75) meetings, fewer sweeps (×0.5), splits (×0.5), first set over 18.5 (×0.5) and 5-setters in the last 20 (×0.25), each pointing Over when high (sweeps: Under), and each of those four only with 5+ meetings of data. The bar is green at 70+, gold at 50-69 and grey below; hover it for the signals, and the sheet shows them under **EDGE** (at the line on screen, for the period picked). More than half the weight is the O/U rate and sample size, so a pair with few meetings can't score high. Added alarms keep the EDGE when it's on the side of their pick. BetsAPI's own total points line isn't shown: it's usually another bookmaker's and doesn't match Ladbrokes or Sportsbet. Colours (matching the reference screenshots): the O/U record is green at 60%+, red under 40% and grey between; the H2H count is always tan and first sets over 18.5 tan at 50%+; splits are yellow at 33%+ and sets past 11 when 20%+ of sets are; 5-setters yellow at 35%+ and green at 50%+; sweeps yellow at 45%+ and green at 60%+; everything else is plain (the thresholds are in `src/lib/tt/stat-tones.ts`). Odds are shown American style (+130 / -189). **Any H2H / 10+ games / 20+ games** at the top shows only the matches whose players have met at least that often, and **Table / Cards** next to it switches to compact cards (players and odds, start, league, H2H / O/U / sweep / last points and the EDGE bar); the choice is remembered on that device. Click a match for its sheet: it slides in from the right (from the bottom on a phone, where you can drag it down to close), the arrows or ← / → slide to the previous / next match, and Esc closes it. To save server time, the list is worked out at most once every 5 minutes per server and shared by every account (new matches arrive every 5 minutes anyway), and an open Matchups page reloads it every 5 minutes. To save database egress, each server keeps the pairs' meetings in memory: it reads a pair's whole history once, then only the matches saved since its last read.
 - **Period:** All time / this year (2026) / Last 6 months, with how many meetings each has; every number in the sheet (head-to-head, key stats, windows, spread, correct scores, moneyline, history, Add alarm) is worked out again from just those meetings.
 
 - **Head-to-head:** wins each, win rate, total meetings, last played and its points.
@@ -72,7 +72,7 @@ The **Matchups** page (`/h2h`) lists the upcoming TT Cup, TT Elite and Czech Lig
 
 **Reflex Pong plays (removed):** plays added from Matchups used to get a Reflex Pong label and a section of their own. That category is gone: plays from Matchups are bot plays (a sweep is a personal play, like every sweep) and count under Bot or Personal everywhere (Profit, leaderboard, Tailing). Plays that still have the old label are listed in **Settings → Sort your Reflex Pong plays**, pick by pick (a split bet's picks one by one) with a suggestion (Over / Under as Bot, anything else as Personal): choose Bot or Personal for each and press **Sort**. Until then they count as the type they were saved as. A sweep or other non Over / Under pick can only be Personal.
 
-**Setting it up:** add your BetsAPI token as `BETSAPI_TOKEN` (Vercel → Settings → Environment Variables, then redeploy). The app keeps its own copy of the matches, so opening a match costs **no** API requests: from the alarm checker it reads the upcoming matches every 5 minutes, new results every 30 (odds aren't read: they cost server time and aren't needed), and the history backwards a day at a time until **two years** are stored, reading several pages at once (about 4 hours at first; the page shows how far it has got). At most 90 requests a minute, and the history waits when fewer than 400 of the hour's 3600 are left, so upcoming matches and results (about 100 an hour) always have enough. Each request gets 20 seconds; if one doesn't answer, the pages that did arrive are kept, progress is saved after every batch and only the missing page is read again the next minute. Matches older than two years are deleted hourly (two years is about 100-150 MB). The league ids are looked up again every hour, from up to 2,000 of table tennis's soonest upcoming matches (at most 40 requests, ~12 s), so a new one BetsAPI adds is followed the same hour; **Leagues** under the sync line on Matchups shows the ones followed and every table tennis league BetsAPI listed at the last check. `BETSAPI_LEAGUE_IDS` can fix the league ids if finding them by name ever goes wrong.
+**Setting it up:** add your BetsAPI token as `BETSAPI_TOKEN` (Vercel → Settings → Environment Variables, then redeploy). The app keeps its own copy of the matches, so opening a match costs **no** API requests: from the alarm checker it reads the upcoming matches every 5 minutes, new results every 30 (odds aren't read: they cost server time and aren't needed), and the history backwards a day at a time until **two years** are stored, reading several pages at once (about 4 hours at first; the page shows how far it has got). At most 90 requests a minute, and the history waits when fewer than 400 of the hour's 3600 are left, so upcoming matches and results (about 100 an hour) always have enough. Each request gets 20 seconds; if one doesn't answer, the pages that did arrive are kept, progress is saved after every batch and only the missing page is read again the next minute. Matches older than two years are deleted hourly (two years is about 100-150 MB). The results refresh only reads today and yesterday, so when the app was off (or its sync failing) for longer, it queues the days in between and reads them first, newest first, before the history; Matchups shows how many days are left. The league ids are looked up again every hour, from up to 2,000 of table tennis's soonest upcoming matches (at most 40 requests, ~12 s), so a new one BetsAPI adds is followed the same hour; **Leagues** under the sync line on Matchups shows the ones followed and every table tennis league BetsAPI listed at the last check. `BETSAPI_LEAGUE_IDS` can fix the league ids if finding them by name ever goes wrong.
 
 ## Accounts and leaderboard
 
@@ -147,7 +147,7 @@ Then:
 3. Open **Upload**, drop your screenshots and click **Scan Screenshots**. Review and correct the results, confirm any flagged times, choose reminders and click **Create alarms**.
 
 No Postgres installed? Run `docker compose up -d db` and set
-`DATABASE_URL=postgresql://tt:tt@localhost:5432/table_tennis?schema=public`. The compose file does not publish the DB port by default. Add `ports: ["5432:5432"]` to the `db` service if you need it.
+`DATABASE_URL=postgresql://tt:tt@localhost:5433/table_tennis?schema=public` (the compose file publishes it on port 5433 of this computer only, so it doesn't clash with a Postgres on 5432). To run the whole app on your own computer instead of Vercel + Supabase, see [On your own computer](#on-your-own-computer-no-vercel-or-supabase).
 
 ### Scripts
 
@@ -160,6 +160,7 @@ No Postgres installed? Run `docker compose up -d db` and set
 | `npm run db:migrate` | Apply migrations (`prisma migrate deploy`) |
 | `npm run db:migrate:dev` | Create/apply migrations during development |
 | `npm run db:studio` | Browse the database |
+| `npm run db:copy -- --from <url> --to <url> [--replace]` | Copy all the data to another database, e.g. Supabase ⇄ your computer ([Moving your data](#moving-your-data-between-supabase-and-your-computer)) |
 | `npm run vapid` | Generate VAPID keys |
 
 ## Scheduling architecture
@@ -194,6 +195,77 @@ Browser timers alone cannot be trusted: tabs sleep, phones lock and servers rest
 Running more than one mode at the same time is safe because claims are atomic.
 
 ## Deployment
+
+The same code runs both ways, and nothing in it has to change to switch: online (Vercel + Supabase + cron-job.org, below) or on your own computer. It picks its mode from where it runs (`SCHEDULER_MODE` defaults to `external` on Vercel, `inprocess` elsewhere) and which database `DATABASE_URL` points to. `npm run db:copy` moves your data between the two.
+
+### On your own computer (no Vercel or Supabase)
+
+Everything runs on your computer: the website, the alarm checker and the BetsAPI sync (every minute, inside the app: no cron-job.org), and the database. Only BetsAPI, Gemini and the push services are on the internet.
+
+- **No hosting limits:** no Vercel server time, no Supabase egress or 500 MB, no 4.5 MB upload limit. BetsAPI (3,600 requests an hour) and Gemini's free tier still apply.
+- **Faster:** the database is next to the app.
+- **Alarms ring only while the computer is on and the app is running.** If it sleeps, nothing rings and no phone gets a push. After a break, the sync reads the results it missed (Matchups shows "Catching up…"), so the H2H has no gaps.
+- **Phones still get push notifications anywhere** (your server sends them through the push services), as long as each phone subscribed while signed in to this server. Opening the app on a phone needs it to reach your computer: the same Wi-Fi works for viewing, but push and the service worker need HTTPS, so use a tunnel (Tailscale, Cloudflare Tunnel) for a phone.
+
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or PostgreSQL installed yourself) and, for option B, Node.js 22. In `.env` (copy `.env.example`):
+- `BETSAPI_TOKEN`, and the **same** `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` and `SESSION_SECRET` as on Vercel (Vercel → Settings → Environment Variables), so devices' push subscriptions and sign-ins keep working;
+- leave `SCHEDULER_MODE`, `CRON_SECRET` and `DIRECT_URL` empty.
+
+**A. All in Docker** (starts again by itself with Docker Desktop):
+```bash
+docker compose up -d --build
+```
+Open <http://localhost:3000>. To update: `git pull`, then `docker compose up -d --build` again.
+
+**B. Database in Docker, app with Node:**
+```bash
+docker compose up -d db
+```
+Set `DATABASE_URL="postgresql://tt:tt@localhost:5433/table_tennis?schema=public"` in `.env`, then:
+```bash
+npm ci
+```
+```bash
+npm run db:migrate
+```
+```bash
+npm run build
+```
+```bash
+npm start
+```
+Keep `npm start` running (use `npm run build` again after `git pull`). Don't use `npm run dev` day to day: it's slower and uses more CPU.
+
+**Your data:** copy it from Supabase once, before using the app here (next section). Without it you start empty: the BetsAPI history fills in by itself (about 4 hours), but your matches, bets and accounts are only in Supabase.
+
+**Desktop app:** point it at `http://localhost:3000`: run the **Windows app** workflow (GitHub → Actions) with that address and install the new `.exe` (or, to try it, `TT_APP_URL=http://localhost:3000 npm start` in `desktop/`).
+
+**Turn the online copy off**, or both servers ring the same alarms twice: disable the job in cron-job.org, and in Vercel pause the project (Settings → General). Vercel keeps your environment variables and Supabase keeps the data for when you go back (a free Supabase project that isn't used for a while is paused: restore it from its dashboard).
+
+### Moving your data between Supabase and your computer
+
+`npm run db:copy` copies every table (accounts, matches, alarms, bets, settings, screenshots and the stored BetsAPI matches) from one database to another:
+- it first brings the target's tables up to date (`prisma migrate deploy`); the target may be newer than the source, not older;
+- it reads the source in one consistent snapshot and changes nothing there;
+- it writes the target in one transaction: if anything fails, the target is left as it was;
+- a target that already has data is refused unless you add `--replace` (which deletes it).
+
+For Supabase, use the **Session pooler** address (Supabase → Connect, port 5432 - the same as `DIRECT_URL`), not the Transaction pooler (6543). Stop the app (and the cron job) first, so nothing changes while it copies. Copying out of Supabase counts as egress (about the size of the database); if Supabase is restricting the project for going over its quota, the copy can fail until the quota resets.
+
+**Supabase → your computer:** start only the database (`docker compose up -d db`), copy, then start the app (option A or B above). It needs Node.js and `npm ci` in this folder, also for option A.
+```bash
+npm run db:copy -- --from "postgresql://postgres.PROJECT:PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres" --to "postgresql://tt:tt@localhost:5433/table_tennis"
+```
+If the app already ran here (it syncs BetsAPI matches straight away), the target has data: add `--replace`.
+
+**Back online later** (your computer → Supabase):
+1. Stop the app on your computer (`docker compose stop web worker`, or stop `npm start`).
+2. Copy over what Supabase has:
+   ```bash
+   npm run db:copy -- --from "postgresql://tt:tt@localhost:5433/table_tennis" --to "postgresql://postgres.PROJECT:PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres" --replace
+   ```
+3. In Vercel, resume the project and redeploy (Deployments → Redeploy); enable the cron-job.org job again.
+4. Point the desktop app back at the Vercel address (run the workflow with it), and open the site once on each phone so it subscribes to the Vercel server.
 
 ### Free hosting: Vercel + Supabase + cron-job.org
 
@@ -361,6 +433,7 @@ Gemini only **transcribes** the time text it sees. All date arithmetic is done b
 ```bash
 npm test                                   # unit tests (Gemini API mocked)
 TEST_DATABASE_URL=postgresql://... npm test  # + PostgreSQL integration tests (database must be migrated)
+# + TEST_COPY_DATABASE_URL=postgresql://... (a second migrated database) for the db:copy test
 ```
 
 The suites cover:

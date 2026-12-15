@@ -200,8 +200,9 @@ function SyncNote({ status }: { status: SyncStatus | null }) {
       <p className="flex items-start gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
         <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
         <span>
-          BetsAPI isn&apos;t connected yet. Add your BetsAPI token as <span className="font-mono">BETSAPI_TOKEN</span> in Vercel → Settings → Environment
-          Variables and redeploy; matches start appearing within a few minutes.
+          BetsAPI isn&apos;t connected yet. Add your BetsAPI token as <span className="font-mono">BETSAPI_TOKEN</span>: in the <span className="font-mono">.env</span> file
+          and restart the app when you run it yourself, or in Vercel → Settings → Environment Variables and redeploy. Matches start appearing within a few
+          minutes.
         </span>
       </p>
     );

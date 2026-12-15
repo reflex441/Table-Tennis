@@ -16,6 +16,7 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
+    "db:copy": "tsx --tsconfig tsconfig.json scripts/db-copy.ts",
     "vapid": "web-push generate-vapid-keys",
     "postinstall": "prisma generate"
   },

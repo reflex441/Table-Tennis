@@ -42,16 +42,26 @@ export async function deleteOldScreenshotsIfDue(prisma: PrismaClient, now = new 
 interface StorageUsage {
   /** Whole database, as Postgres reports it. */
   usedBytes: number;
-  /** The plan's limit (STORAGE_LIMIT_MB, default 500 MB - Supabase's free plan). */
+  /** The plan's limit: STORAGE_LIMIT_MB, else 500 MB on Supabase (its free plan), else 0 (no limit: a database of your own). */
   limitBytes: number;
   screenshots: number;
   screenshotBytes: number;
 }
 
+/** STORAGE_LIMIT_MB, else Supabase's free 500 MB when the database is on Supabase, else 0 (no limit). */
+export function storageLimitMb(env: Record<string, string | undefined> = process.env): number {
+  if (Number(env.STORAGE_LIMIT_MB) > 0) return Number(env.STORAGE_LIMIT_MB);
+  try {
+    return /\.supabase\.(com|co)$/i.test(new URL(env.DATABASE_URL ?? "").hostname) ? 500 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export async function storageUsage(prisma: PrismaClient): Promise<StorageUsage> {
   const [db] = await prisma.$queryRaw<{ size: bigint }[]>`SELECT pg_database_size(current_database()) AS size`;
   const [shots] = await prisma.$queryRaw<{ n: number; bytes: bigint | null }[]>`SELECT COUNT(*)::int AS n, SUM("sizeBytes")::bigint AS bytes FROM "Screenshot"`;
-  const limitMb = Number(process.env.STORAGE_LIMIT_MB) > 0 ? Number(process.env.STORAGE_LIMIT_MB) : 500;
+  const limitMb = storageLimitMb();
   return {
     usedBytes: Number(db?.size ?? 0),
     limitBytes: limitMb * 1024 * 1024,

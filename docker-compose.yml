@@ -9,6 +9,11 @@ services:
       POSTGRES_USER: tt
       POSTGRES_PASSWORD: tt
       POSTGRES_DB: table_tennis
+    # Also reachable from this computer (only), for running the app with `npm start`:
+    #   DATABASE_URL="postgresql://tt:tt@localhost:5433/table_tennis?schema=public"
+    # 5433 so it doesn't clash with a Postgres already installed on 5432.
+    ports:
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,6 +27,8 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://tt:tt@db:5432/table_tennis?schema=public
+      # Migrations too go to this database, whatever .env says (it may hold Supabase's).
+      DIRECT_URL: ""
       SCHEDULER_MODE: worker
     ports:
       - "3000:3000"
@@ -35,6 +42,8 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://tt:tt@db:5432/table_tennis?schema=public
+      # Migrations too go to this database, whatever .env says (it may hold Supabase's).
+      DIRECT_URL: ""
       SCHEDULER_MODE: worker
     command: ["npm", "run", "worker"]
     depends_on:

@@ -309,7 +309,7 @@ export function SettingsPage() {
               />
             )}
           </ul>
-          {health.storage?.usedBytes !== undefined && health.storage.limitBytes ? <StorageMeter storage={health.storage as Required<NonNullable<Health["storage"]>>} /> : null}
+          {health.storage?.usedBytes !== undefined && health.storage.limitBytes !== undefined ? <StorageMeter storage={health.storage as Required<NonNullable<Health["storage"]>>} /> : null}
           {health.cpu ? <CpuMeter cpu={health.cpu} /> : null}
           {health.schedulerMode === "external" && !health.cronHealthy && (
             <p className="mt-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
@@ -1810,6 +1810,23 @@ function CpuMeter({ cpu }: { cpu: NonNullable<Health["cpu"]> }) {
 }
 
 function StorageMeter({ storage }: { storage: Required<NonNullable<Health["storage"]>> }) {
+  // No limit (a database of your own, not Supabase's free plan): just the size.
+  if (!storage.limitBytes) {
+    return (
+      <div className="mt-3">
+        <div className="flex items-baseline justify-between text-sm">
+          <span>Storage</span>
+          <span className="tabular text-muted">
+            <span className="font-semibold text-text">{mb(storage.usedBytes)}</span> used (no limit)
+          </span>
+        </div>
+        <p className="mt-1 text-xs text-muted">
+          Screenshots: {storage.screenshots} ({mb(storage.screenshotBytes)}). Each is deleted {storage.screenshotKeepHours / 24 === 1 ? "a day" : `${storage.screenshotKeepHours} hours`} after its
+          match; your matches and bets are kept.
+        </p>
+      </div>
+    );
+  }
   const pct = Math.min(100, (storage.usedBytes / storage.limitBytes) * 100);
   const tone = pct >= 90 ? "bg-under" : pct >= 70 ? "bg-warn" : "bg-over";
   return (

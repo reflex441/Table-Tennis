@@ -22,7 +22,7 @@ import { createInvite, deleteInvite, listInvites } from "@/lib/auth/invites";
 import { getMatch, listMatches } from "@/lib/alarms/queries";
 import { deleteMatch } from "@/lib/alarms/service";
 import { getLeaderboard } from "@/lib/leaderboard";
-import { deleteOldScreenshots, storageUsage } from "@/lib/storage";
+import { deleteOldScreenshots, storageLimitMb, storageUsage } from "@/lib/storage";
 import { createHmac } from "node:crypto";
 import { SESSION_MAX_AGE_S, getSessionSecret, verifySessionToken } from "@/lib/auth/session";
 import { deleteExpiredAuthRows, endSession, resolveSession, revokeOtherSessions, startSession } from "@/lib/auth/sessions";
@@ -53,6 +53,8 @@ import { recordVisit } from "@/lib/auth/last-seen";
 import { pastBetSuggestions } from "@/lib/bets/past-games-query";
 import { applyNameFixes, checkNames, editDistance } from "@/lib/matching/name-check";
 import { fillMissingStats } from "@/lib/tt/fill-stats";
+import { Client } from "pg";
+import { copyDatabase } from "@/lib/db-copy";
 import { copyNbaBets, getNbaTail } from "@/lib/nba/tailing";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -2020,7 +2022,8 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
 
     const usage = await storageUsage(prisma);
     expect(usage.usedBytes).toBeGreaterThan(0);
-    expect(usage).toMatchObject({ limitBytes: 500 * 1024 * 1024, screenshots: 3, screenshotBytes: 3000 });
+    // 500 MB on Supabase, else none (STORAGE_LIMIT_MB overrides both; see storage-limit.test.ts).
+    expect(usage).toMatchObject({ limitBytes: storageLimitMb() * 1024 * 1024, screenshots: 3, screenshotBytes: 3000 });
   });
 
   it("new accounts see the tutorial until it is finished", async () => {
@@ -2158,5 +2161,69 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 86_400_000), maxRequests: 50, budgetMs: 60_000 });
     expect(read).toEqual(["20261211", "20261210"]);
     expect((await syncStatus(prisma, now)).catchUpDays).toBe(0);
+  });
+  // Needs a second migrated database: TEST_COPY_DATABASE_URL.
+  it.skipIf(!process.env.TEST_COPY_DATABASE_URL)("db:copy copies every table exactly, in one go, and only replaces data when asked", async () => {
+    const png = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+    await setAvatar(prisma, userId, { data: png, mime: "image/png" }, new Date("2030-01-01T00:00:00Z"));
+    const res = await createMatchWithAlarm(prisma, userId, input({ playType: "BOT", stakeUnits: 1.5, pointsLine: 74.5, lineLimit: 77.5 }), new Date("2030-09-21T12:00:00Z"));
+    expect(res.status).toBe("created");
+    // More screenshots than one page of them (5), with every byte value.
+    for (let i = 0; i < 12; i++) {
+      const shot = await prisma.screenshot.create({
+        data: { userId, filename: `s${i}.png`, mimeType: "image/png", sizeBytes: 256, sha256: `h${i}`, data: png, capturedAt: new Date(Date.UTC(2030, 0, 1, 0, 0, i, 123)), status: "EXTRACTED" },
+      });
+      await prisma.extraction.create({
+        data: { screenshotId: shot.id, model: "m", durationMs: i, rawResponse: { text: 'quote " back \\ slash \u00e9 ✓', list: [1, 2.5, null, { a: [] }] }, result: [i], warnings: ["w1", "w,2"] },
+      });
+    }
+    // More matches than one page (2000), with set points.
+    const events = Array.from({ length: 2101 }, (_, i) => ({
+      id: 100_000 + i, leagueId: 29128, league: "TT CUP" as const, time: new Date(Date.UTC(2026, 0, 1) + i * 60_000), status: 3,
+      home: { id: 1 + (i % 9), name: `P${1 + (i % 9)}` }, away: { id: 20 + (i % 4), name: `Q${20 + (i % 4)}` },
+      homeSets: 3, awaySets: i % 3, homePoints: [11, 11, 11, 9].slice(0, 3 + (i % 3)), awayPoints: [5, 9, 13, 11].slice(0, 3 + (i % 3)),
+    }));
+    await storeEvents(prisma, events, new Date("2026-12-01T00:00:00Z"));
+    await prisma.ttSync.create({ data: { key: "backfill", value: JSON.stringify({ day: "20241201", done: true }) } });
+
+    const source = new Client({ connectionString: url! });
+    const target = new Client({ connectionString: process.env.TEST_COPY_DATABASE_URL! });
+    await source.connect();
+    await target.connect();
+    try {
+      const snapshot = async (c: Client) => {
+        const { rows } = await c.query<{ name: string }>(`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations' ORDER BY 1`);
+        const out: Record<string, string[]> = {};
+        for (const { name } of rows) out[name] = (await c.query<{ r: string }>(`SELECT row_to_json(t)::text AS r FROM "${name}" t ORDER BY 1`)).rows.map((x) => x.r).sort();
+        return out;
+      };
+      const report = await copyDatabase(source, target, { replace: true });
+      expect(report.tables.find((t) => t.name === "TtEvent")?.rows).toBe(2101);
+      expect(report.tables.find((t) => t.name === "Screenshot")?.rows).toBe(12);
+      // Parents before the tables that refer to them.
+      const order = report.tables.map((t) => t.name);
+      expect(order.indexOf("User")).toBeLessThan(order.indexOf("Screenshot"));
+      expect(order.indexOf("Screenshot")).toBeLessThan(order.indexOf("Extraction"));
+      expect(order.indexOf("Match")).toBeLessThan(order.indexOf("Alarm"));
+      const copied = await snapshot(target);
+      expect(copied).toEqual(await snapshot(source));
+      expect(copied.User[0]).toContain('"avatar":"\\\\x000102');
+
+      // A target with data is refused unless asked to replace it, and a failed copy changes nothing.
+      await expect(copyDatabase(source, target)).rejects.toThrow(/already has data/);
+      await prisma.ttSync.create({ data: { key: "extra", value: "x" } });
+      await target.query(`ALTER TABLE "TtSync" ADD CONSTRAINT copy_test_check CHECK ("key" <> 'extra')`);
+      try {
+        await expect(copyDatabase(source, target, { replace: true })).rejects.toThrow(/copy_test_check/);
+      } finally {
+        await target.query(`ALTER TABLE "TtSync" DROP CONSTRAINT copy_test_check`);
+      }
+      expect(await snapshot(target)).toEqual(copied);
+      await copyDatabase(source, target, { replace: true });
+      expect(await snapshot(target)).toEqual(await snapshot(source));
+    } finally {
+      await source.end();
+      await target.end();
+    }
   });
 });
