@@ -10,6 +10,8 @@ import { MAX_PAGE, PER_PAGE, createBetsApi, followedLeague, needsSetScores, pars
  *  - upcoming matches every 5 minutes, new results every 30 (odds aren't read: they cost
  *    server time on free hosting and aren't needed),
  *  - the history, day by day backwards (several pages at once), until two years are stored,
+ *  - after the app was off for more than a day (results are only read for today and yesterday),
+ *    the days it missed, the same way, before the history,
  *  - hourly: matches older than two years are deleted.
  * Roughly 100 requests an hour once the history is in (BetsAPI allows 3600).
  */
@@ -23,6 +25,8 @@ const LEAGUES_EVERY_MS = 3_600_000;
 const PRUNE_EVERY_MS = 3_600_000;
 /** Below this many requests left this hour, the history waits (the live parts need about 100 an hour). */
 const KEEP_FOR_LIVE = 400;
+/** The missed days still to read after the app was off (see noteMissedDays). */
+const CATCH_UP_KEY = "catchUp";
 /** History pages read at the same time. */
 const PARALLEL = 8;
 /** Pages of all table tennis's upcoming matches read when looking for the league ids (50 a page). */
@@ -51,6 +55,8 @@ interface Backfill {
   /** Per league id: how many matches the day has (known once its first page is read). */
   totals: Record<string, number>;
   done: boolean;
+  /** The last day to read (YYYYMMDD); missing = two years back. */
+  oldest?: string;
 }
 
 export interface SyncReport {
@@ -185,10 +191,15 @@ export async function syncTableTennis(
       }
       if (room() && (await due(prisma, "resultsAt", RESULTS_EVERY_MS, now))) {
         const today = utcDay(now);
+        const last = await getState(prisma, "resultsAt");
         for (const day of [today, dayBefore(today)]) for (const l of leagues) await readAll("ended", { leagueId: l.id, day });
+        await noteMissedDays(prisma, last, today);
         await setState(prisma, "resultsAt", now.toISOString());
       }
-      report.backfillDay = await backfill(prisma, api, leagues, now, store, () => ((api.remaining() ?? Infinity) >= KEEP_FOR_LIVE ? requestsLeft() : 0));
+      const historyAllowance = () => ((api.remaining() ?? Infinity) >= KEEP_FOR_LIVE ? requestsLeft() : 0);
+      // The days missed while the app was off first: they're the H2H's most recent meetings.
+      await backfill(prisma, api, leagues, now, store, historyAllowance, CATCH_UP_KEY);
+      report.backfillDay = await backfill(prisma, api, leagues, now, store, historyAllowance);
       if (await due(prisma, "pruneAt", PRUNE_EVERY_MS, now)) {
         await prune(prisma, now);
         await setState(prisma, "pruneAt", now.toISOString());
@@ -276,7 +287,31 @@ function parseLeagues(json: string | null): LeagueRef[] {
 }
 
 /**
- * Read the history backwards a day at a time until two years are stored. A
+ * After the app was off (or its sync failing) for more than a day, the days
+ * the results refresh no longer covers (it reads today and yesterday) are
+ * queued for backfill under CATCH_UP_KEY: from the day before yesterday back
+ * to the day of the last results read (its later results weren't read). A
+ * catch-up still running when another gap comes is merged into the new one.
+ */
+async function noteMissedDays(prisma: PrismaClient, lastResultsAt: string | null, today: string): Promise<void> {
+  const lastMs = lastResultsAt ? Date.parse(lastResultsAt) : NaN;
+  if (!Number.isFinite(lastMs)) return;
+  const newest = dayBefore(dayBefore(today));
+  let oldest = utcDay(new Date(lastMs));
+  if (oldest > newest) return;
+  try {
+    const pending = JSON.parse((await getState(prisma, CATCH_UP_KEY)) ?? "") as Backfill;
+    if (!pending.done && /^\d{8}$/.test(pending.oldest ?? "") && pending.oldest! < oldest) oldest = pending.oldest!;
+  } catch {
+    /* none pending */
+  }
+  await setState(prisma, CATCH_UP_KEY, JSON.stringify({ day: newest, next: {}, totals: {}, done: false, oldest } satisfies Backfill));
+}
+
+/**
+ * Read the history backwards a day at a time until two years are stored
+ * (`key` "backfill"), or the days missed while the app was off (CATCH_UP_KEY,
+ * down to its `oldest`; nothing when none are queued). A
  * day's pages are read several at a time (all leagues together; once a
  * league's first page says how many matches the day has, the rest of its
  * pages at once) and saved together in one write. Returns the day reached.
@@ -289,19 +324,23 @@ async function backfill(
   store: (raw: unknown[]) => Promise<void>,
   /** Requests this run may still make for the history (0 = stop). */
   allowance: () => number,
+  key: "backfill" | typeof CATCH_UP_KEY = "backfill",
 ): Promise<string> {
-  const oldest = utcDay(new Date(now.getTime() - HISTORY_DAYS * 86_400_000));
-  const fresh = (day: string): Backfill => ({ day, next: {}, totals: {}, done: false });
+  const twoYears = utcDay(new Date(now.getTime() - HISTORY_DAYS * 86_400_000));
+  const fresh = (day: string, from?: string): Backfill => ({ day, next: {}, totals: {}, done: false, ...(from ? { oldest: from } : {}) });
   let state: Backfill;
   try {
-    state = JSON.parse((await getState(prisma, "backfill")) ?? "") as Backfill;
+    state = JSON.parse((await getState(prisma, key)) ?? "") as Backfill;
     if (!/^\d{8}$/.test(state.day)) throw new Error("no state");
     // Saved by the earlier one-page-at-a-time version: read that day again.
-    if (!state.next || !state.totals) state = { ...fresh(state.day), done: Boolean(state.done) };
+    if (!state.next || !state.totals) state = { ...fresh(state.day, state.oldest), done: Boolean(state.done) };
   } catch {
+    if (key === CATCH_UP_KEY) return "";
     // Start the day before yesterday: today and yesterday are kept fresh by the results refresh.
     state = fresh(dayBefore(dayBefore(utcDay(now))));
   }
+  if (key === CATCH_UP_KEY && state.done) return state.day;
+  const oldest = state.oldest && state.oldest > twoYears ? state.oldest : twoYears;
   const lastPage = (id: number) => Math.min(MAX_PAGE, Math.max(1, Math.ceil((state.totals[id] ?? 0) / PER_PAGE)));
   while (!state.done) {
     if (state.day < oldest) {
@@ -310,7 +349,7 @@ async function backfill(
     }
     const pending = leagues.filter((l) => (state.next[l.id] ?? 1) !== 0);
     if (!pending.length) {
-      state = fresh(dayBefore(state.day));
+      state = fresh(dayBefore(state.day), state.oldest);
       continue;
     }
     // Keep a few requests for set scores read from the event view.
@@ -356,10 +395,10 @@ async function backfill(
       if (next !== from) state.next[l.id] = next > lastPage(l.id) ? 0 : next;
     }
     // Saved after every batch, so a later failure loses nothing.
-    await setState(prisma, "backfill", JSON.stringify(state));
+    await setState(prisma, key, JSON.stringify(state));
     if (failure) throw failure;
   }
-  await setState(prisma, "backfill", JSON.stringify(state));
+  await setState(prisma, key, JSON.stringify(state));
   return state.day;
 }
 
@@ -380,6 +419,8 @@ export interface SyncStatus {
   /** How many of the two years of history are stored so far (0-1). */
   historyProgress: number;
   historyDone: boolean;
+  /** Days missed while the app was off that are still to be read (0 = none). */
+  catchUpDays: number;
   matches: number;
   lastRunAt: string | null;
   error: string | null;
@@ -387,7 +428,7 @@ export interface SyncStatus {
 
 /** For the H2H page and Settings → Server status. */
 export async function syncStatus(prisma: PrismaClient, now = new Date()): Promise<SyncStatus> {
-  const rows = await prisma.ttSync.findMany({ where: { key: { in: ["leagues", "leaguesSeen", "backfill", "lastRunAt", "error"] } } });
+  const rows = await prisma.ttSync.findMany({ where: { key: { in: ["leagues", "leaguesSeen", "backfill", CATCH_UP_KEY, "lastRunAt", "error"] } } });
   const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null;
   let progress = 0;
   let done = false;
@@ -399,6 +440,16 @@ export async function syncStatus(prisma: PrismaClient, now = new Date()): Promis
   } catch {
     /* not started */
   }
+  let catchUpDays = 0;
+  try {
+    const c = JSON.parse(get(CATCH_UP_KEY) ?? "") as Backfill;
+    if (!c.done && c.oldest) {
+      const day = (d: string) => DateTime.fromFormat(d, "yyyyMMdd", { zone: "utc" });
+      catchUpDays = Math.max(0, Math.round(day(c.day).diff(day(c.oldest), "days").days) + 1);
+    }
+  } catch {
+    /* none */
+  }
   const [{ n }] = await prisma.$queryRaw<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM "TtEvent"`;
   return {
     configured: Boolean(process.env.BETSAPI_TOKEN?.trim()),
@@ -406,6 +457,7 @@ export async function syncStatus(prisma: PrismaClient, now = new Date()): Promis
     leaguesSeen: parseSeen(get("leaguesSeen")),
     historyProgress: Math.round(progress * 1000) / 1000,
     historyDone: done,
+    catchUpDays,
     matches: n,
     lastRunAt: get("lastRunAt"),
     error: get("error") || null,

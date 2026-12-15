@@ -217,6 +217,11 @@ function SyncNote({ status }: { status: SyncStatus | null }) {
           <span>(H2H numbers grow as it fills in)</span>
         </span>
       )}
+      {status.catchUpDays > 0 && (
+        <span className="text-warn">
+          Catching up on results missed while the app was off: {status.catchUpDays} day{status.catchUpDays === 1 ? "" : "s"} left (H2H may be missing them until then)
+        </span>
+      )}
       <span>{status.matches.toLocaleString()} matches stored</span>
       {status.lastRunAt && now > 0 && <span>updated {DateTime.fromISO(status.lastRunAt).toRelative({ base: DateTime.fromMillis(now) })}</span>}
       {status.error && <span className="text-warn">{status.error}</span>}

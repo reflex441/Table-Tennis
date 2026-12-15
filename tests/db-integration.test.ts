@@ -2100,4 +2100,63 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     expect(await listUpcoming(prisma, at(20), undefined, fresh)).toEqual(await listUpcoming(prisma, at(20)));
     expect(await listUpcoming(prisma, at(21), undefined, fresh)).toEqual(await listUpcoming(prisma, at(21)));
   });
+
+  it("after the app was off for days, the results it missed are read before the history", async () => {
+    // Off from 3 Dec 08:00 until 10 Dec 12:00: today and yesterday come from the results refresh,
+    // 3-8 Dec (3 Dec after 08:00 wasn't read) from the catch-up. The two-year history is complete.
+    const now = new Date("2026-12-10T12:00:00Z");
+    const day = (d: string) => Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T09:00:00Z`) / 1000;
+    const read: string[] = [];
+    let used = 0;
+    const api: BetsApi = {
+      async events(kind, { day: d }) {
+        used++;
+        if (kind === "upcoming") return { results: [], total: 0 };
+        read.push(d!);
+        const id = 7000 + Number(d!.slice(6));
+        return {
+          results: [{ id: String(id), sport_id: "92", time: String(day(d!)), time_status: "3", league: { id: "29128", name: "TT Cup" }, home: { id: "1", name: "A" }, away: { id: "2", name: "B" }, ss: "3-0", scores: { "1": { home: "11", away: "5" }, "2": { home: "11", away: "6" }, "3": { home: "11", away: "7" } } }],
+          total: 1,
+        };
+      },
+      async view() {
+        used++;
+        return [];
+      },
+      async odds() {
+        used++;
+        return { homeOdds: null, awayOdds: null, totalLine: null, overOdds: null, underOdds: null };
+      },
+      remaining: () => 3000,
+      used: () => used,
+    };
+    await prisma.ttSync.createMany({
+      data: [
+        { key: "leagues", value: JSON.stringify([{ id: 29128, league: "TT CUP" }]) },
+        { key: "leaguesAt", value: now.toISOString() },
+        { key: "upcomingAt", value: now.toISOString() },
+        { key: "resultsAt", value: "2026-12-03T08:00:00.000Z" },
+        { key: "backfill", value: JSON.stringify({ day: "20241201", next: {}, totals: {}, done: true }) },
+      ],
+    });
+    // A small run (3 requests are kept for set scores): the results refresh, then part of the catch-up;
+    // the page says how much is left.
+    await syncTableTennis(prisma, { api, now, maxRequests: 8, budgetMs: 60_000 });
+    expect(read).toEqual(["20261210", "20261209", "20261208", "20261207", "20261206"]);
+    expect((await syncStatus(prisma, now)).catchUpDays).toBe(3);
+    // The next minute it finishes, newest first, down to the day of the last results read; nothing older.
+    read.length = 0;
+    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 60_000), maxRequests: 50, budgetMs: 60_000 });
+    expect(read).toEqual(["20261205", "20261204", "20261203"]);
+    expect((await syncStatus(prisma, now)).catchUpDays).toBe(0);
+    const days = (await prisma.ttEvent.findMany({ orderBy: { id: "asc" }, select: { id: true } })).map((e) => e.id - 7000);
+    expect(days).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
+    // Done: nothing more is read, and a results refresh a day after the last one queues nothing.
+    read.length = 0;
+    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 120_000), maxRequests: 50, budgetMs: 60_000 });
+    expect(read).toEqual([]);
+    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 86_400_000), maxRequests: 50, budgetMs: 60_000 });
+    expect(read).toEqual(["20261211", "20261210"]);
+    expect((await syncStatus(prisma, now)).catchUpDays).toBe(0);
+  });
 });
