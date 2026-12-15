@@ -1,13 +1,13 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { newPairHistory, type PairHistory } from "./pair-history";
 import { listUpcoming, type TtMatch } from "./queries";
-import { syncStatus, type SyncStatus } from "./sync";
+import { basePace, syncStatus, type SyncStatus } from "./sync";
 
 /**
  * The Matchups list (upcoming matches with two years of H2H each) is the
  * app's most expensive request in server CPU, and its data only changes
- * when the BetsAPI sync stores new matches (every 5 minutes). So it's worked
- * out at most once every 5 minutes per server instance and shared by every
+ * when the BetsAPI sync stores new matches. So it's worked out at most once
+ * per pace.listMs (5 minutes online, 1 on your own computer) per server and shared by every
  * account (it's the same for everyone). Calls that arrive while it's being
  * worked out wait for that one; a failure isn't kept. The players' meetings
  * stay in memory between those, so each time only what changed is read from
@@ -55,6 +55,7 @@ export async function cachedUpcoming(prisma: PrismaClient, now = Date.now()): Pr
       return { matches, status };
     },
     now,
+    basePace().listMs,
   );
   // The list can be up to 5 minutes old: drop the games that have started since then (cheap).
   return { ...list, matches: list.matches.filter((m) => Date.parse(m.time) >= now - STARTED_SHOWN_MS) };

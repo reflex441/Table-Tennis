@@ -51,9 +51,10 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
     }
   }, []);
 
-  // New matches arrive every 5 minutes (and the server keeps the list for 5): reload that often while the page is on screen.
+  // As often as the server refreshes the list (every 5 minutes online, every minute on your own computer), while on screen.
+  const reloadSeconds = status?.reloadSeconds ?? 300;
   useEffect(() => {
-    const every = Math.max(300, poll.dashboard) * 1000;
+    const every = Math.max(reloadSeconds, poll.dashboard) * 1000;
     const timer = setInterval(() => document.visibilityState === "visible" && void reload(), every);
     const onVisible = () => document.visibilityState === "visible" && void reload();
     document.addEventListener("visibilitychange", onVisible);
@@ -61,7 +62,7 @@ export function H2HPage({ initial, initialStatus }: { initial: TtMatch[]; initia
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [reload, poll.dashboard]);
+  }, [reload, poll.dashboard, reloadSeconds]);
 
   const inLeague = useMemo(() => (league === "ALL" ? matches : matches.filter((m) => m.league === league)), [matches, league]);
   const shown = useMemo(() => inLeague.filter((m) => m.summary.matches >= Number(min) && (games === "all" || m.bot || m.sweep)), [inLeague, min, games]);
@@ -225,6 +226,12 @@ function SyncNote({ status }: { status: SyncStatus | null }) {
       )}
       <span>{status.matches.toLocaleString()} matches stored</span>
       {status.lastRunAt && now > 0 && <span>updated {DateTime.fromISO(status.lastRunAt).toRelative({ base: DateTime.fromMillis(now) })}</span>}
+      {status.requestsLeft !== null && (
+        <span className={status.pace === "saving" ? "text-warn" : undefined}>
+          BetsAPI: {status.requestsLeft.toLocaleString()} requests left this hour
+          {status.pace === "saving" ? " (few left: checking every 5 minutes, results every 30)" : ""}
+        </span>
+      )}
       {status.error && <span className="text-warn">{status.error}</span>}
       <details className="w-full">
         <summary className="cursor-pointer select-none hover:text-text">

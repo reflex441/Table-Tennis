@@ -28,7 +28,7 @@ import { SESSION_MAX_AGE_S, getSessionSecret, verifySessionToken } from "@/lib/a
 import { deleteExpiredAuthRows, endSession, resolveSession, revokeOtherSessions, startSession } from "@/lib/auth/sessions";
 import { createResetKey, resetPasswordWithKey } from "@/lib/auth/password-reset";
 import { rateLimited } from "@/lib/auth/rate-limit";
-import { storeEvents, syncStatus, syncTableTennis } from "@/lib/tt/sync";
+import { LOCAL_PACE, ONLINE_PACE, storeEvents, syncStatus, syncTableTennis } from "@/lib/tt/sync";
 import { getMatchDetail, listUpcoming } from "@/lib/tt/queries";
 import { historyMeetings, meetings, newPairHistory, type Pair } from "@/lib/tt/pair-history";
 import { BetsApiError, type BetsApi, type ParsedOdds } from "@/lib/tt/betsapi";
@@ -2144,21 +2144,21 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
     });
     // A small run (3 requests are kept for set scores): the results refresh, then part of the catch-up;
     // the page says how much is left.
-    await syncTableTennis(prisma, { api, now, maxRequests: 8, budgetMs: 60_000 });
+    await syncTableTennis(prisma, { api, now, maxRequests: 8, budgetMs: 60_000, pace: ONLINE_PACE });
     expect(read).toEqual(["20261210", "20261209", "20261208", "20261207", "20261206"]);
     expect((await syncStatus(prisma, now)).catchUpDays).toBe(3);
     // The next minute it finishes, newest first, down to the day of the last results read; nothing older.
     read.length = 0;
-    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 60_000), maxRequests: 50, budgetMs: 60_000 });
+    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 60_000), maxRequests: 50, budgetMs: 60_000, pace: ONLINE_PACE });
     expect(read).toEqual(["20261205", "20261204", "20261203"]);
     expect((await syncStatus(prisma, now)).catchUpDays).toBe(0);
     const days = (await prisma.ttEvent.findMany({ orderBy: { id: "asc" }, select: { id: true } })).map((e) => e.id - 7000);
     expect(days).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
     // Done: nothing more is read, and a results refresh a day after the last one queues nothing.
     read.length = 0;
-    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 120_000), maxRequests: 50, budgetMs: 60_000 });
+    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 120_000), maxRequests: 50, budgetMs: 60_000, pace: ONLINE_PACE });
     expect(read).toEqual([]);
-    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 86_400_000), maxRequests: 50, budgetMs: 60_000 });
+    await syncTableTennis(prisma, { api, now: new Date(now.getTime() + 86_400_000), maxRequests: 50, budgetMs: 60_000, pace: ONLINE_PACE });
     expect(read).toEqual(["20261211", "20261210"]);
     expect((await syncStatus(prisma, now)).catchUpDays).toBe(0);
   });
@@ -2225,5 +2225,83 @@ describe.skipIf(!url)("PostgreSQL integration", () => {
       await source.end();
       await target.end();
     }
+  });
+  it("on your own computer, upcoming matches and today's results every 2 minutes; slower when BetsAPI has few requests left", async () => {
+    const now = new Date("2026-12-15T10:00:00Z");
+    const at = (min: number) => new Date(now.getTime() + min * 60_000);
+    const sec = (min: number) => String(Math.floor(at(min).getTime() / 1000));
+    const lg = { id: "29128", name: "TT Cup" };
+    const p = (id: number) => ({ id: String(id), name: `P${id}` });
+    // Two finished matches listed without set points (read once from the event view), one upcoming.
+    const ended = [
+      { id: "801", sport_id: "92", time: sec(-50), time_status: "3", league: lg, home: p(1), away: p(2), ss: "3-1" },
+      { id: "802", sport_id: "92", time: sec(-30), time_status: "3", league: lg, home: p(3), away: p(4), ss: "3-0" },
+    ];
+    const scores: Record<string, unknown> = {
+      "801": { "1": { home: "11", away: "5" }, "2": { home: "9", away: "11" }, "3": { home: "11", away: "7" }, "4": { home: "11", away: "8" } },
+      "802": { "1": { home: "11", away: "5" }, "2": { home: "11", away: "6" }, "3": { home: "11", away: "7" } },
+    };
+    const calls: string[] = [];
+    let left = 3000;
+    let used = 0;
+    const api: BetsApi = {
+      async events(kind, { day }) {
+        used++;
+        calls.push(`${kind}:${day ?? ""}`);
+        if (kind === "upcoming") return { results: [{ id: "900", sport_id: "92", time: sec(30), time_status: "0", league: lg, home: p(1), away: p(2) }], total: 1 };
+        return day === "20261215" ? { results: ended, total: ended.length } : { results: [], total: 0 };
+      },
+      async view(ids) {
+        used++;
+        calls.push(`view:${ids.join(",")}`);
+        return ended.filter((e) => ids.includes(Number(e.id))).map((e) => ({ ...e, scores: scores[e.id] }));
+      },
+      async odds() {
+        used++;
+        return { homeOdds: null, awayOdds: null, totalLine: null, overOdds: null, underOdds: null };
+      },
+      remaining: () => left,
+      used: () => used,
+    };
+    await prisma.ttSync.createMany({
+      data: [
+        { key: "leagues", value: JSON.stringify([{ id: 29128, league: "TT CUP" }]) },
+        { key: "leaguesAt", value: now.toISOString() },
+        { key: "resultsAt", value: at(-5).toISOString() },
+        { key: "backfill", value: JSON.stringify({ day: "20241201", next: {}, totals: {}, done: true }) },
+      ],
+    });
+    const run = async (min: number) => {
+      calls.length = 0;
+      await syncTableTennis(prisma, { api, now: at(min), maxRequests: 50, budgetMs: 60_000, pace: LOCAL_PACE });
+      return [...calls];
+    };
+
+    // Upcoming and today's results (the full results refresh isn't due); set points read once.
+    expect(await run(0)).toEqual(["upcoming:", "ended:20261215", "view:801,802"]);
+    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 801 } })).toMatchObject({ homePoints: [11, 9, 11, 11], awayPoints: [5, 11, 7, 8] });
+    // Two minutes on: both again, but set points stored already aren't asked for again (nor lost).
+    expect(await run(2)).toEqual(["upcoming:", "ended:20261215"]);
+    expect(await prisma.ttEvent.findUniqueOrThrow({ where: { id: 801 } })).toMatchObject({ homePoints: [11, 9, 11, 11], awayPoints: [5, 11, 7, 8] });
+    // A minute later nothing is due.
+    expect(await run(3)).toEqual([]);
+    expect(await syncStatus(prisma, at(3))).toMatchObject({ requestsLeft: 3000, pace: "local", reloadSeconds: 60 });
+
+    // BetsAPI says few requests are left: from the next run, the online pace (5 and 30 minutes) until that changes.
+    left = 1000;
+    expect(await run(4)).toEqual(["upcoming:", "ended:20261215"]);
+    expect(await syncStatus(prisma, at(4))).toMatchObject({ requestsLeft: 1000, pace: "saving", reloadSeconds: 300 });
+    expect(await run(6)).toEqual([]);
+    expect(await run(8)).toEqual([]);
+    expect(await run(9)).toEqual(["upcoming:"]);
+    // An old reading isn't used: past 15 minutes the local pace is back.
+    expect(await syncStatus(prisma, at(25))).toMatchObject({ requestsLeft: null, pace: "local" });
+
+    // In the first hour of a UTC day, yesterday's last results are read with today's.
+    left = 3000;
+    calls.length = 0;
+    await prisma.ttSync.update({ where: { key: "resultsAt" }, data: { value: "2026-12-16T00:00:00.000Z" } });
+    await syncTableTennis(prisma, { api, now: new Date("2026-12-16T00:10:00Z"), maxRequests: 50, budgetMs: 60_000, pace: LOCAL_PACE });
+    expect(calls.filter((c) => c.startsWith("ended:"))).toEqual(["ended:20261216", "ended:20261215"]);
   });
 });

@@ -7,19 +7,76 @@ import { MAX_PAGE, PER_PAGE, createBetsApi, followedLeague, needsSetScores, pars
  * Keeps a copy of TT Cup, TT Elite and Czech Liga Pro matches from BetsAPI, so
  * opening a match's H2H costs no API requests. Runs from the alarm checker
  * (every minute) within a request and time budget:
- *  - upcoming matches every 5 minutes, new results every 30 (odds aren't read: they cost
- *    server time on free hosting and aren't needed),
+ *  - upcoming matches and today's results as often as the pace allows (see SyncPace: every
+ *    2 minutes on your own computer, 5 and 30 online where server time is limited),
+ *    today's and yesterday's results every 30 minutes (odds aren't read: not needed),
  *  - the history, day by day backwards (several pages at once), until two years are stored,
  *  - after the app was off for more than a day (results are only read for today and yesterday),
  *    the days it missed, the same way, before the history,
  *  - hourly: matches older than two years are deleted.
- * Roughly 100 requests an hour once the history is in (BetsAPI allows 3600).
+ * A few hundred requests an hour online, under ~1,000 at the local pace (BetsAPI allows 3600);
+ * the local pace falls back to the online one when BetsAPI says few are left.
  */
 
 export const HISTORY_DAYS = 730;
-const UPCOMING_EVERY_MS = 5 * 60_000;
-/** Today's and yesterday's results are read and saved again in full, so not too often (server time). */
-const RESULTS_EVERY_MS = 30 * 60_000;
+
+/** How often each live part runs, and how long the Matchups list is kept. */
+export interface SyncPace {
+  name: "local" | "online" | "saving";
+  /** Upcoming matches. */
+  upcomingMs: number;
+  /** Today's results (they feed today's H2H and the players' form in the bot play). */
+  todayMs: number;
+  /** Today's and yesterday's results in full, which also notices days missed while the app was off. */
+  resultsMs: number;
+  /** The Matchups list: worked out at most this often, and an open page reloads it this often. */
+  listMs: number;
+}
+
+/** Online (Vercel): server time is limited, so the slow pace. */
+export const ONLINE_PACE: SyncPace = { name: "online", upcomingMs: 5 * 60_000, todayMs: 30 * 60_000, resultsMs: 30 * 60_000, listMs: 5 * 60_000 };
+/** On your own computer: as fresh as BetsAPI's 3,600 requests an hour comfortably allow (under ~1,000). */
+export const LOCAL_PACE: SyncPace = { name: "local", upcomingMs: 2 * 60_000, todayMs: 2 * 60_000, resultsMs: 30 * 60_000, listMs: 60_000 };
+/** The local pace, while BetsAPI says few of the hour's requests are left: the online one. */
+export const SAVING_PACE: SyncPace = { ...ONLINE_PACE, name: "saving" };
+/** Below this many requests left this hour, the local pace slows down to the online one. */
+export const FAST_NEEDS_LEFT = 1500;
+/** A "requests left" reading older than this isn't used (the hour moves on). */
+const RATE_READING_MS = 15 * 60_000;
+
+interface RateReading {
+  left: number;
+  at: string;
+}
+
+/** The pace for where the app runs: online on Vercel, local elsewhere; TT_SYNC_PACE=online|local overrides it. */
+export function basePace(env: Record<string, string | undefined> = process.env): SyncPace {
+  const set = (env.TT_SYNC_PACE ?? "").trim().toLowerCase();
+  if (set === "online") return ONLINE_PACE;
+  if (set === "local") return LOCAL_PACE;
+  return env.VERCEL ? ONLINE_PACE : LOCAL_PACE;
+}
+
+/** The base pace, slowed down while the last reading of BetsAPI's requests left is low. */
+export function paceFor(base: SyncPace, reading: RateReading | null, now: Date): SyncPace {
+  if (base.name !== "local" || !reading) return base;
+  const fresh = now.getTime() - Date.parse(reading.at) <= RATE_READING_MS;
+  return fresh && reading.left < FAST_NEEDS_LEFT ? SAVING_PACE : base;
+}
+
+function parseReading(json: string | null): RateReading | null {
+  try {
+    const r = JSON.parse(json ?? "") as RateReading;
+    return Number.isFinite(r.left) && typeof r.at === "string" ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The pace now, from where the app runs and the last reading (for the sync, the list cache and the page). */
+export async function currentPace(prisma: PrismaClient, now = new Date()): Promise<SyncPace> {
+  return paceFor(basePace(), parseReading(await getState(prisma, "rateLeft")), now);
+}
 /** Looked up again every hour, so a new league id (BetsAPI sometimes adds one) is followed the same hour. */
 const LEAGUES_EVERY_MS = 3_600_000;
 const PRUNE_EVERY_MS = 3_600_000;
@@ -123,7 +180,7 @@ export async function storeEvents(prisma: PrismaClient, events: ParsedEvent[], n
 /** Run one sync pass. Injected `api` and `now` are for tests. */
 export async function syncTableTennis(
   prisma: PrismaClient,
-  opts: { api?: BetsApi | null; now?: Date; maxRequests?: number; budgetMs?: number } = {},
+  opts: { api?: BetsApi | null; now?: Date; maxRequests?: number; budgetMs?: number; pace?: SyncPace } = {},
 ): Promise<SyncReport> {
   const api = opts.api === undefined ? createBetsApi() : opts.api;
   if (!api) return { skipped: "BETSAPI_TOKEN is not set", requests: 0, stored: 0 };
@@ -137,13 +194,29 @@ export async function syncTableTennis(
   if (!(await takeLock(prisma, now, budgetMs + 30_000))) return { skipped: "another sync is running", requests: 0, stored: 0 };
 
   const report: SyncReport = { requests: 0, stored: 0 };
+  const pace = paceFor(opts.pace ?? basePace(), parseReading(await getState(prisma, "rateLeft")), now);
   const startUsed = api.used();
   const room = (reserve = 0) => api.used() - startUsed < maxRequests - reserve && Date.now() - started < budgetMs;
   const requestsLeft = () => (Date.now() - started < budgetMs ? maxRequests - (api.used() - startUsed) : 0);
   const store = async (raw: unknown[]) => {
     const events = raw.map(parseEvent).filter((e): e is ParsedEvent => e !== null);
-    // Finished matches listed without their set points: read them from the event view (10 at a time).
-    const missing = events.filter(needsSetScores);
+    // Finished matches listed without their set points: read them from the event view (10 at a time),
+    // unless they're stored with them already (today's results are read again every few minutes).
+    const listedWithout = events.filter(needsSetScores);
+    const stored = listedWithout.length
+      ? new Map(
+          (await prisma.ttEvent.findMany({ where: { id: { in: listedWithout.map((e) => e.id) } }, select: { id: true, homePoints: true, awayPoints: true } })).map((r) => [r.id, r]),
+        )
+      : new Map<number, { homePoints: number[]; awayPoints: number[] }>();
+    const missing: ParsedEvent[] = [];
+    for (const e of listedWithout) {
+      const have = stored.get(e.id);
+      if (have && have.homePoints.length >= (e.homeSets ?? 0) + (e.awaySets ?? 0) && have.homePoints.length === have.awayPoints.length) {
+        events[events.indexOf(e)] = { ...e, homePoints: have.homePoints, awayPoints: have.awayPoints };
+      } else {
+        missing.push(e);
+      }
+    }
     for (let i = 0; i < missing.length && room(); i += 10) {
       const ids = missing.slice(i, i + 10).map((e) => e.id);
       let raw: unknown[] = [];
@@ -185,16 +258,22 @@ export async function syncTableTennis(
     if (!leagues.length) {
       report.error = "None of TT Cup, TT Elite or Czech Liga Pro were found on BetsAPI yet.";
     } else {
-      if (await due(prisma, "upcomingAt", UPCOMING_EVERY_MS, now)) {
+      if (await due(prisma, "upcomingAt", pace.upcomingMs, now)) {
         for (const l of leagues) await readAll("upcoming", { leagueId: l.id });
         await setState(prisma, "upcomingAt", now.toISOString());
       }
-      if (room() && (await due(prisma, "resultsAt", RESULTS_EVERY_MS, now))) {
-        const today = utcDay(now);
+      const today = utcDay(now);
+      if (room() && (await due(prisma, "resultsAt", pace.resultsMs, now))) {
         const last = await getState(prisma, "resultsAt");
         for (const day of [today, dayBefore(today)]) for (const l of leagues) await readAll("ended", { leagueId: l.id, day });
         await noteMissedDays(prisma, last, today);
         await setState(prisma, "resultsAt", now.toISOString());
+        await setState(prisma, "todayAt", now.toISOString());
+      } else if (room() && (await due(prisma, "todayAt", pace.todayMs, now))) {
+        // Today's results only; in the first hour of a (UTC) day, yesterday's last ones too.
+        const days = now.getUTCHours() === 0 ? [today, dayBefore(today)] : [today];
+        for (const day of days) for (const l of leagues) await readAll("ended", { leagueId: l.id, day });
+        await setState(prisma, "todayAt", now.toISOString());
       }
       const historyAllowance = () => ((api.remaining() ?? Infinity) >= KEEP_FOR_LIVE ? requestsLeft() : 0);
       // The days missed while the app was off first: they're the H2H's most recent meetings.
@@ -211,6 +290,9 @@ export async function syncTableTennis(
     await setState(prisma, "error", report.error.slice(0, 300)).catch(() => {});
   } finally {
     report.requests = api.used() - startUsed;
+    // What BetsAPI said is left this hour: the pace slows down when it's low, and Matchups shows it.
+    const left = api.remaining();
+    if (left !== null) await setState(prisma, "rateLeft", JSON.stringify({ left, at: now.toISOString() } satisfies RateReading)).catch(() => {});
     await setState(prisma, "lastRunAt", now.toISOString()).catch(() => {});
     await releaseLock(prisma).catch(() => {});
   }
@@ -421,6 +503,11 @@ export interface SyncStatus {
   historyDone: boolean;
   /** Days missed while the app was off that are still to be read (0 = none). */
   catchUpDays: number;
+  /** BetsAPI's requests left this hour at the last sync (null when not known lately). */
+  requestsLeft: number | null;
+  /** The sync's pace now, and how often an open Matchups page reloads (seconds). */
+  pace: SyncPace["name"];
+  reloadSeconds: number;
   matches: number;
   lastRunAt: string | null;
   error: string | null;
@@ -428,7 +515,7 @@ export interface SyncStatus {
 
 /** For the H2H page and Settings → Server status. */
 export async function syncStatus(prisma: PrismaClient, now = new Date()): Promise<SyncStatus> {
-  const rows = await prisma.ttSync.findMany({ where: { key: { in: ["leagues", "leaguesSeen", "backfill", CATCH_UP_KEY, "lastRunAt", "error"] } } });
+  const rows = await prisma.ttSync.findMany({ where: { key: { in: ["leagues", "leaguesSeen", "backfill", CATCH_UP_KEY, "lastRunAt", "error", "rateLeft"] } } });
   const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null;
   let progress = 0;
   let done = false;
@@ -450,6 +537,8 @@ export async function syncStatus(prisma: PrismaClient, now = new Date()): Promis
   } catch {
     /* none */
   }
+  const reading = parseReading(get("rateLeft"));
+  const pace = paceFor(basePace(), reading, now);
   const [{ n }] = await prisma.$queryRaw<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM "TtEvent"`;
   return {
     configured: Boolean(process.env.BETSAPI_TOKEN?.trim()),
@@ -458,6 +547,9 @@ export async function syncStatus(prisma: PrismaClient, now = new Date()): Promis
     historyProgress: Math.round(progress * 1000) / 1000,
     historyDone: done,
     catchUpDays,
+    requestsLeft: reading && now.getTime() - Date.parse(reading.at) <= RATE_READING_MS ? reading.left : null,
+    pace: pace.name,
+    reloadSeconds: Math.round(pace.listMs / 1000),
     matches: n,
     lastRunAt: get("lastRunAt"),
     error: get("error") || null,
