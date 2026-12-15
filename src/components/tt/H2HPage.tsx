@@ -8,7 +8,7 @@ import { BellPlus, Check, LayoutGrid, Loader2, Rows3, Search, Swords, TriangleAl
 import type { TtMatch, TtMatchDetail } from "@/lib/tt/queries";
 import type { SyncStatus } from "@/lib/tt/sync";
 import { UPCOMING_HOURS, UPCOMING_LIMIT, americanOdds, type Rate } from "@/lib/tt/h2h";
-import { botLabel, limitText, type PlayerForm } from "@/lib/tt/bot";
+import { botLabel, limitText, sweepLabel, sweepWhy, type PlayerForm } from "@/lib/tt/bot";
 import { COMPETITIONS } from "@/lib/leagues";
 import { api } from "@/lib/client-api";
 import { formatDayLabel, formatTime } from "@/lib/format";
@@ -341,17 +341,17 @@ function FormTag({ form }: { form: PlayerForm }) {
   );
 }
 
-/** The sweep bot play pill: "BOT 0.5U SWEEP · Lubas". */
+/** The sweep bot play pill: "BOT 1U SWEEP · Lubas" ("1U SWEEP (streak)" for a hot streak). */
 function SweepPill({ match: m, className = "" }: { match: TtMatch; className?: string }) {
   if (!m.sweep) return null;
   const name = m.sweep.player === "home" ? m.home.name : m.away.name;
   return (
     <span
       className={`inline-flex w-fit items-center gap-1.5 rounded-full border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-200 ${className}`}
-      title={`Sweep bot play: ${name} won 3-0 in ${m.sweep.rate}% of ${m.sweep.meetings} meetings and ${m.sweep.recentRate}% of the last 10`}
+      title={`Sweep bot play: ${sweepWhy(m.sweep, name)}`}
     >
       <span className="rounded-full bg-violet-400 px-1.5 text-[9px] font-bold text-slate-950">BOT</span>
-      {m.sweep.units}U SWEEP <span className="font-normal text-violet-200/80">· {name}</span>
+      {sweepLabel(m.sweep)} <span className="font-normal text-violet-200/80">· {name}</span>
     </span>
   );
 }

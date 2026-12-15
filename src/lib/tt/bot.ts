@@ -280,40 +280,79 @@ export interface MatchForm {
  */
 export const SWEEP_RULE = { minMeetings: 20, minRate: 40, recent: 10, minRecentRate: 40, units: 1 } as const;
 
+/**
+ * Hot streak sweep plays: a player sweeping lately, whatever his record over
+ * every meeting: 3-0 in 50%+ of the last 10 meetings and 40%+ of the last 5
+ * (still going), with 10+ meetings. 1U like SWEEP_RULE, but not backed by
+ * past results like it, so labelled "streak" to be told apart in your bets.
+ * SWEEP_RULE comes first when both hold.
+ */
+export const SWEEP_STREAK_RULE = { minMeetings: 10, recent: 10, minRecentRate: 50, last: 5, minLastRate: 40, units: 1 } as const;
+
 export interface SweepSide {
   player: "home" | "away";
   /** % of meetings he won 3-0. */
   rate: number;
   /** The same over the last 10. */
   recentRate: number;
+  /** The same over the last 5. */
+  lastRate: number;
 }
 export interface SweepPlay extends SweepSide {
   units: number;
   meetings: number;
+  /** "record": SWEEP_RULE (every meeting and the last 10); "streak": SWEEP_STREAK_RULE (lately only). */
+  kind: "record" | "streak";
 }
 
-/** Each player's 3-0 rate over every meeting before `at` and over the last 10 (A = home). */
+/** Each player's 3-0 rate over every meeting before `at`, the last 10 and the last 5 (A = home). */
 export function sweepSides(matches: H2HMatch[], at: Date): { meetings: number; sides: SweepSide[] } {
   const ms = matches.filter((m) => Date.parse(m.time) < at.getTime()).sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
   const recent = ms.slice(0, SWEEP_RULE.recent);
+  const last = ms.slice(0, SWEEP_STREAK_RULE.last);
   const rate = (xs: H2HMatch[], won: (m: H2HMatch) => boolean) => (xs.length ? Math.round((xs.filter(won).length / xs.length) * 100) : 0);
   const home = (m: H2HMatch) => m.aSets === 3 && m.bSets === 0;
   const away = (m: H2HMatch) => m.bSets === 3 && m.aSets === 0;
   return {
     meetings: ms.length,
     sides: [
-      { player: "home", rate: rate(ms, home), recentRate: rate(recent, home) },
-      { player: "away", rate: rate(ms, away), recentRate: rate(recent, away) },
+      { player: "home", rate: rate(ms, home), recentRate: rate(recent, home), lastRate: rate(last, home) },
+      { player: "away", rate: rate(ms, away), recentRate: rate(recent, away), lastRate: rate(last, away) },
     ],
   };
+}
+
+/** The side meeting SWEEP_RULE (best record first), else SWEEP_STREAK_RULE (hottest first), or null. */
+export function sweepPlayFrom(meetings: number, sides: SweepSide[]): SweepPlay | null {
+  if (meetings >= SWEEP_RULE.minMeetings) {
+    const ok = sides.filter((s) => s.rate >= SWEEP_RULE.minRate && s.recentRate >= SWEEP_RULE.minRecentRate).sort((a, b) => b.rate - a.rate);
+    if (ok.length) return { ...ok[0], units: SWEEP_RULE.units, meetings, kind: "record" };
+  }
+  if (meetings >= SWEEP_STREAK_RULE.minMeetings) {
+    const hot = sides
+      .filter((s) => s.recentRate >= SWEEP_STREAK_RULE.minRecentRate && s.lastRate >= SWEEP_STREAK_RULE.minLastRate)
+      .sort((a, b) => b.recentRate - a.recentRate || b.lastRate - a.lastRate);
+    if (hot.length) return { ...hot[0], units: SWEEP_STREAK_RULE.units, meetings, kind: "streak" };
+  }
+  return null;
 }
 
 /** The sweep bot play, or null. */
 export function sweepPlay(matches: H2HMatch[], at: Date): SweepPlay | null {
   const { meetings, sides } = sweepSides(matches, at);
-  if (meetings < SWEEP_RULE.minMeetings) return null;
-  const ok = sides.filter((s) => s.rate >= SWEEP_RULE.minRate && s.recentRate >= SWEEP_RULE.minRecentRate).sort((a, b) => b.rate - a.rate);
-  return ok.length ? { ...ok[0], units: SWEEP_RULE.units, meetings } : null;
+  return sweepPlayFrom(meetings, sides);
+}
+
+/** How a sweep play reads: "1U SWEEP" or "0.5U SWEEP (streak)". */
+export function sweepLabel(play: Pick<SweepPlay, "units" | "kind">): string {
+  return `${play.units}U SWEEP${play.kind === "streak" ? " (streak)" : ""}`;
+}
+
+/** Why it's a sweep play, in words (the player's name given). */
+export function sweepWhy(play: SweepPlay, who: string): string {
+  return play.kind === "record"
+    ? `${who} won 3-0 in ${play.rate}% of ${play.meetings} meetings and ${play.recentRate}% of the last ${SWEEP_RULE.recent}`
+    : `Hot streak: ${who} won 3-0 in ${play.recentRate}% of the last ${SWEEP_STREAK_RULE.recent} meetings and ${play.lastRate}% of the last ${SWEEP_STREAK_RULE.last} (${play.rate}% of all ${play.meetings})`;
 }
 
 /**

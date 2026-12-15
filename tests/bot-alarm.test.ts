@@ -25,7 +25,7 @@ function game(id: number, over: Partial<TtMatch>): TtMatch {
 }
 
 const bot = { pick: "OVER", line: 74.5, units: 1, limit: 77.5 } as TtMatch["bot"];
-const sweep = { player: "away", rate: 45, recentRate: 50, units: 1, meetings: 25 } as TtMatch["sweep"];
+const sweep = { player: "away", rate: 45, recentRate: 50, lastRate: 40, units: 1, meetings: 25, kind: "record" } as TtMatch["sweep"];
 
 describe("allBotPlayAlarms", () => {
   it("makes one alarm per upcoming bot play, skipping started, past and plain games", () => {
@@ -51,6 +51,14 @@ describe("allBotPlayAlarms", () => {
 
     // What the button sends is a valid create request.
     expect(createMatchesSchema.safeParse({ matches: plays.map((p) => p.payload) }).success).toBe(true);
+  });
+
+  it("a hot streak sweep is 1U too, labelled streak in the alarm and its note", () => {
+    const streak = { ...sweep!, rate: 20, recentRate: 60, lastRate: 60, kind: "streak" } as TtMatch["sweep"];
+    const [alone, both] = allBotPlayAlarms([game(1, { sweep: streak }), game(2, { bot, sweep: streak })], settings, now);
+    expect(alone.label).toBe("1U SWEEP (streak)");
+    expect(alone.payload).toMatchObject({ selection: "SWEEP", stakeUnits: 1, notes: "Sweep bot play (streak): Away1 B. 3-0" });
+    expect(both.payload).toMatchObject({ selection: "OVER", notes: "Also a sweep bot play (streak): Away2 B. 3-0 (1U)." });
   });
 
   it("uses the book's odds only when its line is the bot's", () => {

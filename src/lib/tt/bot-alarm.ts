@@ -1,5 +1,5 @@
 import type { TtMatch } from "./queries";
-import { SWEEP_RULE, botLabel } from "./bot";
+import { botLabel, sweepLabel, type SweepPlay } from "./bot";
 
 /** What these alarms need from Settings. */
 export interface AlarmSettings {
@@ -48,9 +48,15 @@ export function botPlayAlarm(m: TtMatch, s: AlarmSettings, allowSimilar = false,
   };
 }
 
+/** The note a sweep bot play's alarm is saved with ("streak" for the hot streak rule, to tell them apart later). */
+export function sweepNote(play: Pick<SweepPlay, "kind">, who: string): string {
+  return `Sweep bot play${play.kind === "streak" ? " (streak)" : ""}: ${who} 3-0`;
+}
+
 /** A sweep bot play as an alarm (a personal play, like every sweep), like the sheet's sweep Add alarm. */
 export function sweepPlayAlarm(m: TtMatch, s: AlarmSettings, allowSimilar = false) {
-  const who = m.sweep!.player === "home" ? m.home.name : m.away.name;
+  const play = m.sweep!;
+  const who = play.player === "home" ? m.home.name : m.away.name;
   return {
     ...base(m, s, allowSimilar),
     playType: "PERSONAL" as const,
@@ -59,9 +65,9 @@ export function sweepPlayAlarm(m: TtMatch, s: AlarmSettings, allowSimilar = fals
     ouStats: null,
     ouHitRate: null,
     edge: null,
-    stakeUnits: SWEEP_RULE.units,
+    stakeUnits: play.units,
     odds: null,
-    notes: `Sweep bot play: ${who} 3-0`,
+    notes: sweepNote(play, who),
   };
 }
 
@@ -70,8 +76,10 @@ export function allBotPlayAlarms(matches: TtMatch[], s: AlarmSettings, now: Date
   return matches
     .filter((m) => m.status === 0 && Date.parse(m.time) > now.getTime() && (m.bot || m.sweep))
     .map((m) => {
-      if (!m.bot) return { match: m, label: `${SWEEP_RULE.units}U SWEEP`, payload: sweepPlayAlarm(m, s) };
-      const sweep = m.sweep ? `Also a sweep bot play: ${m.sweep.player === "home" ? m.home.name : m.away.name} 3-0 (${SWEEP_RULE.units}U).` : null;
+      if (!m.bot) return { match: m, label: sweepLabel(m.sweep!), payload: sweepPlayAlarm(m, s) };
+      const sweep = m.sweep
+        ? `Also a sweep bot play${m.sweep.kind === "streak" ? " (streak)" : ""}: ${m.sweep.player === "home" ? m.home.name : m.away.name} 3-0 (${m.sweep.units}U).`
+        : null;
       return { match: m, label: botLabel(m.bot), payload: botPlayAlarm(m, s, false, sweep) };
     });
 }

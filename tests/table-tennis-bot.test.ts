@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOT_RULE, botHoldsAt, checkSide, pools, unitsAt, botLabel, botPlay, clearFavourite, closestSide, limitText, sweepPlay, sweepSides, todayH2H, withToday } from "@/lib/tt/bot";
+import { BOT_RULE, botHoldsAt, checkSide, pools, unitsAt, botLabel, botPlay, clearFavourite, closestSide, limitText, sweepLabel, sweepPlay, sweepSides, sweepWhy, todayH2H, withToday } from "@/lib/tt/bot";
 import type { H2HMatch } from "@/lib/tt/h2h";
 import { statsLine } from "@/lib/alarms/notification-content";
 
@@ -117,20 +117,45 @@ describe("sweep bot plays", () => {
   it("one player 3-0 in 40%+ of 20+ meetings and of the last 10: 1U on him", () => {
     // Home swept 2 in every 5 (40%), the rest went the distance.
     const ms = series(30, (i) => (i % 5 < 2 ? homeSweep : plain));
-    expect(sweepPlay(ms, AT)).toEqual({ player: "home", rate: 40, recentRate: 40, units: 1, meetings: 30 });
+    expect(sweepPlay(ms, AT)).toEqual({ player: "home", rate: 40, recentRate: 40, lastRate: 40, units: 1, meetings: 30, kind: "record" });
   });
 
   it("the away player too", () => {
     expect(sweepPlay(series(25, (i) => (i % 2 === 0 ? awaySweep : plain)), AT)).toMatchObject({ player: "away", rate: 52 });
   });
 
-  it("not when the recent games don't back it up, or with fewer than 20 meetings", () => {
+  it("not when the recent games don't back it up", () => {
     // 50% overall, but none of the last 10 were 3-0.
     const faded = [...series(10, () => plain), ...series(20, () => homeSweep, 11)];
-    expect(sweepSides(faded, AT).sides[0]).toEqual({ player: "home", rate: 67, recentRate: 0 });
+    expect(sweepSides(faded, AT).sides[0]).toEqual({ player: "home", rate: 67, recentRate: 0, lastRate: 0 });
     expect(sweepPlay(faded, AT)).toBeNull();
-    expect(sweepPlay(series(19, () => homeSweep), AT)).toBeNull();
-    expect(sweepPlay(series(30, (i) => (i % 3 === 0 ? homeSweep : plain)), AT)).toBeNull(); // 33%
+    expect(sweepPlay(series(30, (i) => (i % 3 === 0 ? homeSweep : plain)), AT)).toBeNull(); // 33%, 40% of the last 10
+  });
+
+  it("a hot streak: 3-0 in 50%+ of the last 10 and 40%+ of the last 5, whatever his record, 10+ meetings: 1U, labelled streak", () => {
+    // 10% over 40 earlier meetings, then 6 of the last 10 (3 of the last 5).
+    const hot = [...series(10, (i) => (i % 5 < 3 ? awaySweep : plain)), ...series(40, (i) => (i % 10 === 0 ? awaySweep : plain), 11)];
+    const play = sweepPlay(hot, AT)!;
+    expect(play).toEqual({ player: "away", rate: 20, recentRate: 60, lastRate: 60, units: 1, meetings: 50, kind: "streak" });
+    expect(sweepLabel(play)).toBe("1U SWEEP (streak)");
+    expect(sweepWhy(play, "Lubas P.")).toBe("Hot streak: Lubas P. won 3-0 in 60% of the last 10 meetings and 60% of the last 5 (20% of all 50)");
+    // With fewer than 20 meetings only a streak can qualify; under 10, nothing does.
+    expect(sweepPlay(series(19, () => homeSweep), AT)).toMatchObject({ kind: "streak", units: 1 });
+    expect(sweepPlay(series(9, () => homeSweep), AT)).toBeNull();
+  });
+
+  it("not a streak once it has cooled off, or below 50% of the last 10", () => {
+    // 5 of the last 10, but only 1 of the last 5.
+    const cooled = series(30, (i) => (i < 5 ? (i === 0 ? homeSweep : plain) : i < 10 ? homeSweep : plain));
+    expect(sweepSides(cooled, AT).sides[0]).toMatchObject({ recentRate: 60, lastRate: 20 });
+    expect(sweepPlay(cooled, AT)).toBeNull();
+    // 4 of the last 10 (3 of the last 5): not enough.
+    expect(sweepPlay(series(30, (i) => (i < 3 || i === 7 ? homeSweep : plain)), AT)).toBeNull();
+  });
+
+  it("the record rule comes first when both hold", () => {
+    expect(sweepPlay(series(30, (i) => (i % 2 === 0 ? homeSweep : plain)), AT)).toMatchObject({ kind: "record", rate: 50, recentRate: 50 });
+    expect(sweepLabel({ units: 1, kind: "record" })).toBe("1U SWEEP");
   });
 });
 
